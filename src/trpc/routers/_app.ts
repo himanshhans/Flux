@@ -5,7 +5,7 @@ export const appRouter = createTRPCRouter({
   invoke: baseProcedure
     .input(
       z.object({
-        value: z.string,
+        value: z.string(),
       })
     )
     .mutation(async ({input}) => {
