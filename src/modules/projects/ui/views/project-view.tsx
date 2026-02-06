@@ -5,13 +5,15 @@ import {
     ResizablePanelGroup,
 } from "@/components/ui/resizable";
 import { MessagesContainer } from "../components/messages-container";
-import { Suspense } from "react";
+import { Suspense, useState } from "react";
+import { Fragment } from "@/generated/prisma/client";
 
 interface Props{
     projectId: string;
 };
 
 export const ProjectView = ({ projectId }: Props) => {
+    const [activFragment, setActiveFragment] = useState<Fragment | null>(null);
 
     return (
         <div className="h-screen">
@@ -22,7 +24,11 @@ export const ProjectView = ({ projectId }: Props) => {
                     className="flex flex-col min-h-0"
                 >
                     <Suspense fallback={<p>Loading Messages...</p>}>
-                    <MessagesContainer projectId={projectId} />
+                    <MessagesContainer 
+                        projectId={projectId}
+                        activeFragment={activFragment}
+                        setActiveFragment={setActiveFragment}
+                    />
                     </Suspense>
                 </ResizablePanel>
                 <ResizableHandle withHandle />
