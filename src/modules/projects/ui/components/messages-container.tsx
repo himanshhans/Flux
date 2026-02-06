@@ -3,7 +3,7 @@ import { useSuspenseQuery} from "@tanstack/react-query";
 import { MessageCard } from "./message-card";
 import { MessageForm } from "./message-form";
 import { useRef, useEffect } from "react";
-import { Fragment } from "@/generated/prisma/client";
+import { Fragment } from "@/generated/prisma/browser";
 import { MessageLoading } from "./message-loading";
 
 interface Props{

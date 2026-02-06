@@ -1,4 +1,4 @@
-import { Fragment } from "@/generated/prisma/client";
+import { Fragment } from "@/generated/prisma/browser";
 import { MessageRole, MessageType } from "@/generated/prisma/enums";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";

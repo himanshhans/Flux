@@ -5,16 +5,17 @@ import {
     ResizablePanelGroup,
 } from "@/components/ui/resizable";
 import { Suspense, useState } from "react";
-import { Fragment } from "@/generated/prisma/client";
+import { Fragment } from "@/generated/prisma/browser";
 import { MessagesContainer } from "../components/messages-container";
 import { ProjectHeader } from "../components/project-header";
+import { FragmentWeb } from "../components/fragment-web";
 
 interface Props{
     projectId: string;
 };
 
 export const ProjectView = ({ projectId }: Props) => {
-    const [activFragment, setActiveFragment] = useState<Fragment | null>(null);
+    const [activeFragment, setActiveFragment] = useState<Fragment | null>(null);
 
     return (
         <div className="h-screen">
@@ -30,7 +31,7 @@ export const ProjectView = ({ projectId }: Props) => {
                     <Suspense fallback={<p>Loading Messages...</p>}>
                     <MessagesContainer 
                         projectId={projectId}
-                        activeFragment={activFragment}
+                        activeFragment={activeFragment}
                         setActiveFragment={setActiveFragment}
                     />
                     </Suspense>
@@ -40,7 +41,7 @@ export const ProjectView = ({ projectId }: Props) => {
                     defaultSize={65}
                     minSize={50}
                 >
-                    TODO: Preview
+                    {!!activeFragment && <FragmentWeb data = {activeFragment}/>}
                 </ResizablePanel>
             </ResizablePanelGroup>
         </div>
