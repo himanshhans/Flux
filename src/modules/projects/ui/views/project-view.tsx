@@ -124,7 +124,7 @@ export const ProjectView = ({ projectId }: Props) => {
                     </TabsList>
 
                     <div className="ml-auto flex items-center gap-x-2">
-                        <Button asChild size="sm" variant="outline" className="rounded-full shadow-sm">
+                        <Button asChild size="sm" variant="tertiary" className="rounded-full shadow-sm">
                             <Link href="/pricing" className="flex items-center gap-x-2">
                                 <CrownIcon className="w-4 h-4" /> Upgrade                                
                             </Link>
