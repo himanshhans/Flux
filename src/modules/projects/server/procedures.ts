@@ -21,7 +21,7 @@ export const projectsRouter = createTRPCRouter({
             }
 
             return existingProject;
-        }),
+        }), 
     
     getMany: baseProcedure
       .query(async ()=> {
