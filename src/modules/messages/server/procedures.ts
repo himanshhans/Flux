@@ -1,10 +1,10 @@
-import { baseProcedure, createTRPCRouter } from "@/trpc/init";
+import { protectedProcedure, createTRPCRouter } from "@/trpc/init";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { inngest } from "@/inngest/client";
 
 export const messagesRouter = createTRPCRouter({
-    getMany: baseProcedure
+    getMany: protectedProcedure
       .input(
         z.object({
             projectId: z.string().min(1, { message: "Project ID is required" }),
@@ -28,7 +28,7 @@ export const messagesRouter = createTRPCRouter({
 
         return messages;
       }),
-    create: baseProcedure
+    create: protectedProcedure
       .input(
         z.object({
             value: z.string()

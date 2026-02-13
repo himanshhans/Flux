@@ -16,6 +16,7 @@ import { MessagesContainer } from "../components/messages-container";
 import { ProjectHeader } from "../components/project-header";
 import { FragmentWeb } from "../components/fragment-web";
 import { FileExplorer } from "@/components/file-explorer";
+import { UserControl } from "@/components/user-control";
 
 interface Props{
     projectId: string;
@@ -122,13 +123,13 @@ export const ProjectView = ({ projectId }: Props) => {
                             )}
                         </TabsTrigger>
                     </TabsList>
-
                     <div className="ml-auto flex items-center gap-x-2">
                         <Button asChild size="sm" variant="tertiary" className="rounded-full shadow-sm">
                             <Link href="/pricing" className="flex items-center gap-x-2">
                                 <CrownIcon className="w-4 h-4" /> Upgrade                                
                             </Link>
                         </Button>
+                        <UserControl />
                     </div>
                 </div>
 
