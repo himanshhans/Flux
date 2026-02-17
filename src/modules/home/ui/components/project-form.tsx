@@ -1,42 +1,63 @@
 "use client";
 import { z } from "zod";
 import { toast } from "sonner";
-import { useState } from "react";
+import { useRef, useState, type ChangeEvent } from "react";
 import { useForm } from "react-hook-form";
 import { useClerk } from "@clerk/nextjs";
 import { zodResolver } from "@hookform/resolvers/zod";
 import Textareaautosize from "react-textarea-autosize";
-import { ArrowUpIcon, Loader2Icon } from "lucide-react";
+import {
+    ArrowUpIcon,
+    ImagePlusIcon,
+    Link2Icon,
+    Loader2Icon,
+    XIcon,
+} from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import Image from "next/image";
 
 import { cn } from "@/lib/utils";
 import { useTRPC } from "@/trpc/client";
 import { Button } from "@/components/ui/button";
 import { Form, FormField } from "@/components/ui/form";
 import { useRouter } from "next/navigation";
+import { Input } from "@/components/ui/input";
+import {
+    MAX_ATTACHMENTS,
+    MAX_IMAGE_ATTACHMENT_SIZE_BYTES,
+    MAX_MESSAGE_LENGTH,
+    type MessageAttachmentInput,
+} from "@/modules/messages/shared";
 
 import { PROJECT_TEMPLATES } from "../../constants";
 
 const formSchema = z.object({
     value: z.string()
-        .min(1, { message: "Value is required"})
-        .max(15000, { message: "Value is too long" }),
+        .max(MAX_MESSAGE_LENGTH, { message: "Value is too long" }),
 })
 
 export const ProjectForm = () => {
     const router = useRouter();
     const trpc = useTRPC();
     const clerk = useClerk();
+    const imageInputRef = useRef<HTMLInputElement>(null);
     const queryClient = useQueryClient();
     const form = useForm<z.infer<typeof formSchema>>({
         resolver: zodResolver(formSchema),
+        mode: "onChange",
         defaultValues: {
             value: "",
         },
     });
+
+    const [attachments, setAttachments] = useState<MessageAttachmentInput[]>([]);
+    const [figmaUrl, setFigmaUrl] = useState("");
     
     const createProject = useMutation(trpc.projects.create.mutationOptions({
         onSuccess: (data) => {
+            form.reset();
+            setAttachments([]);
+            setFigmaUrl("");
             queryClient.invalidateQueries(
                 trpc.projects.getMany.queryOptions(),
             );
@@ -55,8 +76,104 @@ export const ProjectForm = () => {
     
     const onSubmit = async (values:z.infer<typeof formSchema>) => {
         await createProject.mutateAsync({
-            value: values.value,
+            value: values.value.trim(),
+            attachments,
         });
+    };
+
+    const readAsDataUrl = (file: File) => {
+        return new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+                if (typeof reader.result === "string") {
+                    resolve(reader.result);
+                    return;
+                }
+                reject(new Error("Failed to read image"));
+            };
+            reader.onerror = () => reject(new Error("Failed to read image"));
+            reader.readAsDataURL(file);
+        });
+    };
+
+    const onImageSelect = async (event: ChangeEvent<HTMLInputElement>) => {
+        const files = event.target.files;
+        if (!files || files.length === 0) {
+            return;
+        }
+
+        const availableSlots = MAX_ATTACHMENTS - attachments.length;
+        if (availableSlots <= 0) {
+            toast.error(`You can only attach up to ${MAX_ATTACHMENTS} items.`);
+            event.target.value = "";
+            return;
+        }
+
+        const selectedFiles = Array.from(files).slice(0, availableSlots);
+        const nextAttachments: MessageAttachmentInput[] = [];
+
+        for (const file of selectedFiles) {
+            if (!file.type.startsWith("image/")) {
+                toast.error(`${file.name} is not an image.`);
+                continue;
+            }
+
+            if (file.size > MAX_IMAGE_ATTACHMENT_SIZE_BYTES) {
+                toast.error(`${file.name} exceeds 2MB limit.`);
+                continue;
+            }
+
+            try {
+                const dataUrl = await readAsDataUrl(file);
+                nextAttachments.push({
+                    type: "IMAGE",
+                    url: dataUrl,
+                    name: file.name,
+                    mimeType: file.type,
+                    size: file.size,
+                });
+            } catch {
+                toast.error(`Failed to attach ${file.name}.`);
+            }
+        }
+
+        if (nextAttachments.length > 0) {
+            setAttachments((prev) => [...prev, ...nextAttachments]);
+        }
+
+        event.target.value = "";
+    };
+
+    const onAddFigmaLink = () => {
+        const trimmed = figmaUrl.trim();
+
+        if (!trimmed) {
+            return;
+        }
+
+        const isFigmaUrl = /^https?:\/\/(www\.)?figma\.com\/(file|design|proto)\//.test(trimmed);
+        if (!isFigmaUrl) {
+            toast.error("Enter a valid Figma file, design, or prototype URL.");
+            return;
+        }
+
+        if (attachments.length >= MAX_ATTACHMENTS) {
+            toast.error(`You can only attach up to ${MAX_ATTACHMENTS} items.`);
+            return;
+        }
+
+        setAttachments((prev) => [
+            ...prev,
+            {
+                type: "FIGMA",
+                url: trimmed,
+            },
+        ]);
+        setFigmaUrl("");
+    };
+
+    const removeAttachment = (index: number) => {
+        setAttachments((prev) => prev.filter((_, currentIndex) => currentIndex !== index));
     };
 
     const onSelect = (value: string) => {
@@ -69,7 +186,11 @@ export const ProjectForm = () => {
     
     const [isFocused, setIsFocused] = useState(false);
     const isPending = createProject.isPending;
-    const isButtonDisabled = isPending || !form.formState.isValid;
+    const messageValue = form.watch("value");
+    const hasMessageText = (messageValue ?? "").trim().length > 0;
+    const hasAttachments = attachments.length > 0;
+    const hasContent = hasMessageText || hasAttachments;
+    const isButtonDisabled = isPending || !hasContent || !form.formState.isValid;
 
     return (
         <Form {...form}>
@@ -99,13 +220,96 @@ export const ProjectForm = () => {
                                         e.preventDefault();
                                         form.handleSubmit(onSubmit)(e);
                                     }
-                                }}
-                            />
-                        )}
+                            }}
+                        />
+                    )}
+                />
+                <div className="flex items-center gap-2 pt-2">
+                    <input
+                        ref={imageInputRef}
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        className="hidden"
+                        onChange={onImageSelect}
                     />
-                    <div className="flex gap-x-2 items-end justify-between pt-2">
-                        <div className="text-[10px] text-muted-foreground font-mono">
-                            <kbd className="ml-auto pointer-events-none inline-flex h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-mono text-[10px] font-medium text-muted-foreground">
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => imageInputRef.current?.click()}
+                        disabled={isPending || attachments.length >= MAX_ATTACHMENTS}
+                    >
+                        <ImagePlusIcon className="size-4" />
+                        Add Image
+                    </Button>
+                    <div className="flex items-center gap-2 flex-1">
+                        <Input
+                            value={figmaUrl}
+                            onChange={(event) => setFigmaUrl(event.target.value)}
+                            placeholder="Paste Figma URL"
+                            disabled={isPending || attachments.length >= MAX_ATTACHMENTS}
+                        />
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={onAddFigmaLink}
+                            disabled={isPending || attachments.length >= MAX_ATTACHMENTS}
+                        >
+                            <Link2Icon className="size-4" />
+                            Add Link
+                        </Button>
+                    </div>
+                </div>
+                {attachments.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-3">
+                        {attachments.map((attachment, index) => (
+                            <div
+                                key={`${attachment.type}-${attachment.url.slice(0, 32)}-${index}`}
+                                className="relative rounded-md border bg-background p-2 pr-8"
+                            >
+                                <Button
+                                    type="button"
+                                    size="icon-sm"
+                                    variant="ghost"
+                                    className="absolute right-1 top-1 size-6"
+                                    onClick={() => removeAttachment(index)}
+                                >
+                                    <XIcon className="size-4" />
+                                </Button>
+                                {attachment.type === "IMAGE" ? (
+                                    <div className="space-y-1">
+                                        <Image
+                                            src={attachment.url}
+                                            alt={attachment.name ?? "Attached reference image"}
+                                            width={80}
+                                            height={80}
+                                            unoptimized
+                                            className="h-20 w-20 rounded object-cover border"
+                                        />
+                                        <p className="max-w-24 truncate text-xs text-muted-foreground">
+                                            {attachment.name ?? "Image"}
+                                        </p>
+                                    </div>
+                                ) : (
+                                    <a
+                                        href={attachment.url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="flex items-center gap-1 text-xs text-primary hover:underline max-w-56 truncate"
+                                    >
+                                        <Link2Icon className="size-3" />
+                                        {attachment.url}
+                                    </a>
+                                )}
+                            </div>
+                        ))}
+                    </div>
+                )}
+                <div className="flex gap-x-2 items-end justify-between pt-2">
+                    <div className="text-[10px] text-muted-foreground font-mono">
+                        <kbd className="ml-auto pointer-events-none inline-flex h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-mono text-[10px] font-medium text-muted-foreground">
                                 <span>&#8984;</span>Enter
                             </kbd>
                             &nbsp;to submit

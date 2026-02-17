@@ -5,10 +5,45 @@ import { getSandbox, lastAssistantTextMessageContent } from "./utils";
 import { z } from "zod";
 import { FRAGMENT_TITLE_PROMPT, PROMPT, RESPONSE_PROMPT } from "@/prompt";
 import { prisma } from "@/lib/db";
+import { SANDBOX_TIMEOUT } from "./types";
+import type { MessageAttachmentInput } from "@/modules/messages/shared";
+import { analyzeDesignReferences, buildVisionBrief } from "./vision";
 
 interface AgentState {
   summary: string;
   files: { [path: string]: string };
+};
+
+const CODE_MODEL = process.env.OPENAI_CODE_MODEL ?? "gpt-5.1";
+
+type AttachmentContextItem = {
+  type: "IMAGE" | "FIGMA";
+  url: string;
+  name?: string | null;
+};
+
+const getAttachmentContext = (attachments: AttachmentContextItem[]) => {
+  if (attachments.length === 0) {
+    return "";
+  }
+
+  const lines = attachments.map((attachment, index) => {
+    if (attachment.type === "FIGMA") {
+      return `${index + 1}. Figma design: ${attachment.url}`;
+    }
+
+    const name = attachment.name ? ` (${attachment.name})` : "";
+    return `${index + 1}. Image reference${name} attached`;
+  });
+
+  return `\n\nDesign references:\n${lines.join("\n")}`;
+};
+
+const formatMessageWithAttachments = (
+  content: string,
+  attachments: AttachmentContextItem[],
+) => {
+  return `${content}${getAttachmentContext(attachments)}`.trim();
 };
 
 export const codeAgentFunction = inngest.createFunction(
@@ -17,8 +52,8 @@ export const codeAgentFunction = inngest.createFunction(
   async ({ event, step }) => {
     const sandboxId = await step.run("get-sandbox-id", async () =>{
       const sandbox = await Sandbox.create("flux-nextjs-test-2");
+      await sandbox.setTimeout(SANDBOX_TIMEOUT);
       return sandbox.sandboxId;
-
     });
 
     const previousMessages = await step.run("get-previous-messages", async () => {
@@ -28,20 +63,24 @@ export const codeAgentFunction = inngest.createFunction(
         where: {
           projectId: event.data.projectId,
         },
+        include: {
+          attachments: true,
+        },
         orderBy: {
           createdAt: "desc",
         },
+        take: 7,
       });
 
       for (const message of messages) {
         formattedMessages.push({
           type: "text",
           role: message.role === "ASSISTANT" ? "assistant" : "user",
-          content: message.content,
+          content: formatMessageWithAttachments(message.content, message.attachments),
         })
       }
 
-      return formattedMessages;
+      return formattedMessages.reverse();
     });
 
     const state = createState<AgentState>(
@@ -59,9 +98,9 @@ export const codeAgentFunction = inngest.createFunction(
     description: 'An expert coding agent',
     system: PROMPT,
     model: openai({
-      model: "gpt-4.1",
+      model: CODE_MODEL,
       defaultParameters: {
-        temperature: 0.1,
+        temperature: 0,
       },
     }),
     tools: [
@@ -184,7 +223,36 @@ export const codeAgentFunction = inngest.createFunction(
       },
     });
 
-    const result = await network.run(event.data.value, { state });
+    const messageInput = formatMessageWithAttachments(
+      event.data.value,
+      event.data.attachments ?? [],
+    );
+
+    const visionAnalysis = await step.run("analyze-design-references", async () => {
+      return await analyzeDesignReferences({
+        userPrompt: event.data.value,
+        attachments: (event.data.attachments ?? []) as MessageAttachmentInput[],
+      });
+    });
+
+    const visionBrief = buildVisionBrief(visionAnalysis);
+    const enrichedMessageInput = [
+      messageInput,
+      visionBrief,
+      visionBrief
+        ? [
+            "Strict requirements:",
+            "- Treat the Vision Design Brief as the visual source of truth.",
+            "- Prioritize visual fidelity over adding extra features.",
+            "- Keep layout hierarchy, spacing rhythm, typography scale, and color usage aligned with the brief.",
+          ].join("\n")
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n")
+      .trim();
+
+    const result = await network.run(enrichedMessageInput, { state });
 
     const fragmentTitleGenerator = createAgent({
       name: "fragment-title-generator",

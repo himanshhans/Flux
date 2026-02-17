@@ -4,6 +4,10 @@ import { prisma } from "@/lib/db";
 import { inngest } from "@/inngest/client";
 import { generateSlug } from "random-word-slugs";
 import { TRPCError } from "@trpc/server";
+import {
+    messageAttachmentsSchema,
+    messageValueSchema,
+} from "@/modules/messages/shared";
 
 export const projectsRouter = createTRPCRouter({
     getOne: protectedProcedure
@@ -39,10 +43,12 @@ export const projectsRouter = createTRPCRouter({
     create: protectedProcedure
       .input(
         z.object({
-            value: z.string()
-                .min(1, { message: "Value is required"})
-                .max(15000, { message: "Value is too long" })
-        }),
+            value: messageValueSchema,
+            attachments: messageAttachmentsSchema.default([]),
+        }).refine(
+            (value) => value.value.length > 0 || value.attachments.length > 0,
+            { message: "Message or attachment is required", path: ["value"] },
+        ),
       )
       .mutation(async ({ input, ctx }) => {
         const createdProject = await prisma.project.create({
@@ -56,6 +62,15 @@ export const projectsRouter = createTRPCRouter({
                         content: input.value,
                         role: "USER",
                         type: "RESULT",
+                        attachments: {
+                            create: input.attachments.map((attachment) => ({
+                                type: attachment.type,
+                                url: attachment.url,
+                                name: attachment.name,
+                                mimeType: attachment.mimeType,
+                                size: attachment.size,
+                            })),
+                        },
                     }
                 }
             
@@ -67,6 +82,7 @@ export const projectsRouter = createTRPCRouter({
             data: {
                 value: input.value,
                 projectId: createdProject.id,
+                attachments: input.attachments,
             },
         });
 

@@ -4,10 +4,31 @@ import Link from "next/link";
 import Image from "next/image";
 import { formatDistanceToNow } from "date-fns";
 import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 
 import { useTRPC } from "@/trpc/client";
 import { Button } from "@/components/ui/button";
 import { useUser } from "@clerk/nextjs";
+
+const RelativeUpdatedTime = ({ updatedAt }: { updatedAt: Date }) => {
+    const [isMounted, setIsMounted] = useState(false);
+
+    useEffect(() => {
+        setIsMounted(true);
+    }, []);
+
+    if (!isMounted) {
+        return null;
+    }
+
+    return (
+        <>
+            {formatDistanceToNow(updatedAt, {
+                addSuffix: true,
+            })}
+        </>
+    );
+};
 
 export const ProjectsList = () => {
     const trpc = useTRPC();
@@ -50,9 +71,7 @@ export const ProjectsList = () => {
                                         {project.name}
                                     </h3>
                                     <p className="text-sm text-muted-foreground">
-                                        {formatDistanceToNow(project.updatedAt, {
-                                            addSuffix: true,
-                                        })}
+                                        <RelativeUpdatedTime updatedAt={project.updatedAt} />
                                     </p>
                                 </div>
                             </div>

@@ -1,20 +1,83 @@
 import { Fragment } from "@/generated/prisma/browser";
 import { MessageRole, MessageType } from "@/generated/prisma/enums";
 import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
+import { useEffect, useState } from "react";
 import Image from "next/image"; 
-import { Code2Icon, ChevronRightIcon } from "lucide-react";
+import { Code2Icon, ChevronRightIcon, Link2Icon, RotateCcwIcon } from "lucide-react";
 
 interface UserMessageProps {
     content: string;
+    attachments: {
+        id: string;
+        type: "IMAGE" | "FIGMA";
+        url: string;
+        name: string | null;
+    }[];
+    onRerun?: () => void;
+    isRerunPending: boolean;
 }
 
-const UserMessage = ({ content }: UserMessageProps) => {
+const UserMessage = ({ content, attachments, onRerun, isRerunPending }: UserMessageProps) => {
+    const hasContent = content.trim().length > 0;
+    const hasAttachments = attachments.length > 0;
+
     return (
         <div className="flex justify-end pb-4 pr-2 pl-10">
-            <Card className="rounded-lg bg-muted p-3 shadow-none border-none max-w-[80%] wrap-break-word">
-                {content}
+            <Card className="rounded-lg bg-muted p-3 shadow-none border-none max-w-[80%] wrap-break-word space-y-3">
+                {hasContent && <p>{content}</p>}
+                {hasAttachments && (
+                    <div className="flex flex-wrap gap-2">
+                        {attachments.map((attachment) => (
+                            <div
+                                key={attachment.id}
+                                className="rounded-md border bg-background p-2 max-w-72"
+                            >
+                                {attachment.type === "IMAGE" ? (
+                                    <div className="space-y-2">
+                                        <Image
+                                            src={attachment.url}
+                                            alt={attachment.name ?? "Attached reference image"}
+                                            width={288}
+                                            height={224}
+                                            unoptimized
+                                            className="max-h-56 w-full rounded object-cover border"
+                                        />
+                                        <p className="truncate text-xs text-muted-foreground">
+                                            {attachment.name ?? "Image reference"}
+                                        </p>
+                                    </div>
+                                ) : (
+                                    <a
+                                        href={attachment.url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="inline-flex items-center gap-1 text-sm text-primary hover:underline break-all"
+                                    >
+                                        <Link2Icon className="size-4" />
+                                        {attachment.url}
+                                    </a>
+                                )}
+                            </div>
+                        ))}
+                    </div>
+                )}
+                {!!onRerun && (
+                    <div className="flex justify-end">
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs"
+                            onClick={onRerun}
+                            disabled={isRerunPending}
+                        >
+                            <RotateCcwIcon className="size-3.5" />
+                            Rerun
+                        </Button>
+                    </div>
+                )}
             </Card>
         </div>
     )
@@ -61,6 +124,26 @@ interface AssistantMessageProps {
     isActiveFragment: boolean;
     onFragmentClick: (fragment: Fragment) => void;
     type: MessageType;
+    onRerun?: () => void;
+    isRerunPending: boolean;
+};
+
+const AssistantMessageTimestamp = ({ createdAt }: { createdAt: Date }) => {
+    const [isMounted, setIsMounted] = useState(false);
+
+    useEffect(() => {
+        setIsMounted(true);
+    }, []);
+
+    if (!isMounted) {
+        return null;
+    }
+
+    return (
+        <span className="text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">
+            {format(createdAt, "HH:mm 'on' MMM dd, yy")}
+        </span>
+    );
 };
 
 const AssistantMessage = ({
@@ -70,6 +153,8 @@ const AssistantMessage = ({
     isActiveFragment,
     onFragmentClick,
     type,
+    onRerun,
+    isRerunPending,
 }: AssistantMessageProps) => {
     return(
         <div className={cn(
@@ -85,9 +170,7 @@ const AssistantMessage = ({
                     className="shrink-0"
                 />
                 <span className="text-sm font-medium">Weave</span>
-                <span className="text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">
-                    {format(createdAt, "HH:mm 'on' MMM dd, yy")}
-                </span>
+                <AssistantMessageTimestamp createdAt={createdAt} />
             </div>
             <div className="pl-8.5 flex flex-col gap-y-4">
                 <span>{content}</span>
@@ -98,6 +181,20 @@ const AssistantMessage = ({
                         onFragmentClick={onFragmentClick}
                     />
                 )}
+                {type === "ERROR" && !!onRerun && (
+                    <div>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs text-foreground"
+                            onClick={onRerun}
+                            disabled={isRerunPending}
+                        >
+                            <RotateCcwIcon className="size-3.5" />
+                            Rerun Prompt
+                        </Button>
+                    </div>
+                )}
             </div>
         </div>
     )
@@ -107,20 +204,31 @@ interface MessageCardProps {
     content: string;
     role: MessageRole;
     fragment: Fragment | null;
+    attachments: {
+        id: string;
+        type: "IMAGE" | "FIGMA";
+        url: string;
+        name: string | null;
+    }[];
     createdAt: Date;
     isActiveFragment: boolean;
     onFragmentClick: (fragment: Fragment) => void;
     type: MessageType;
+    onRerun?: () => void;
+    isRerunPending: boolean;
 };
 
 export const MessageCard = ({
     content,
     role,
     fragment,
+    attachments,
     createdAt,
     isActiveFragment,
     onFragmentClick,
     type,
+    onRerun,
+    isRerunPending,
 }: MessageCardProps) => {
     if (role === "ASSISTANT") {
         return (
@@ -131,11 +239,18 @@ export const MessageCard = ({
                 isActiveFragment={isActiveFragment}
                 onFragmentClick={onFragmentClick}
                 type={type}
+                onRerun={onRerun}
+                isRerunPending={isRerunPending}
             />
         )
     }
 
     return (
-        <UserMessage content={content} />
+        <UserMessage
+            content={content}
+            attachments={attachments}
+            onRerun={onRerun}
+            isRerunPending={isRerunPending}
+        />
     );
 };

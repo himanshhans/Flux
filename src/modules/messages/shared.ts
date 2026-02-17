@@ -1,0 +1,50 @@
+import { z } from "zod";
+
+export const MAX_MESSAGE_LENGTH = 15000;
+export const MAX_ATTACHMENTS = 5;
+export const MAX_IMAGE_ATTACHMENT_SIZE_BYTES = 2 * 1024 * 1024;
+
+export const messageAttachmentSchema = z
+  .object({
+    type: z.enum(["IMAGE", "FIGMA"]),
+    url: z.string().min(1, { message: "Attachment URL is required" }),
+    name: z.string().min(1).max(255).optional(),
+    mimeType: z.string().min(1).max(100).optional(),
+    size: z.number().int().positive().max(MAX_IMAGE_ATTACHMENT_SIZE_BYTES).optional(),
+  })
+  .superRefine((attachment, ctx) => {
+    if (attachment.type === "FIGMA") {
+      const isFigmaUrl = /^https?:\/\/(www\.)?figma\.com\/(file|design|proto)\//.test(
+        attachment.url,
+      );
+
+      if (!isFigmaUrl) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Invalid Figma URL",
+          path: ["url"],
+        });
+      }
+      return;
+    }
+
+    const isImageUrl = /^https?:\/\//.test(attachment.url);
+    const isImageDataUrl = attachment.url.startsWith("data:image/");
+
+    if (!isImageUrl && !isImageDataUrl) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Invalid image source",
+        path: ["url"],
+      });
+    }
+  });
+
+export const messageAttachmentsSchema = z.array(messageAttachmentSchema).max(MAX_ATTACHMENTS);
+
+export const messageValueSchema = z
+  .string()
+  .max(MAX_MESSAGE_LENGTH, { message: "Value is too long" })
+  .transform((value) => value.trim());
+
+export type MessageAttachmentInput = z.infer<typeof messageAttachmentSchema>;

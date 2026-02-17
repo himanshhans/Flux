@@ -1,9 +1,8 @@
 "use client";
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { EyeIcon, CodeIcon, CrownIcon } from "lucide-react";
+import { EyeIcon, CodeIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import Link from "next/link";
 import {
     ResizableHandle,
     ResizablePanel,
@@ -17,6 +16,7 @@ import { ProjectHeader } from "../components/project-header";
 import { FragmentWeb } from "../components/fragment-web";
 import { FileExplorer } from "@/components/file-explorer";
 import { UserControl } from "@/components/user-control";
+import { ErrorBoundary } from "react-error-boundary";
 
 interface Props{
     projectId: string;
@@ -34,52 +34,26 @@ export const ProjectView = ({ projectId }: Props) => {
                     minSize={20}
                     className="flex flex-col min-h-0"
                 >
-                    <Suspense fallback={<p>Loading Project...</p>}>
-                        <ProjectHeader projectId={projectId} />
-                    </Suspense>
-                    <Suspense fallback={<p>Loading Messages...</p>}>
-                    <MessagesContainer 
-                        projectId={projectId}
-                        activeFragment={activeFragment}
-                        setActiveFragment={setActiveFragment}
-                    />
-                    </Suspense>
+                    <ErrorBoundary fallback={<p>Project header error</p>}>
+                        <Suspense fallback={<p>Loading Project...</p>}>
+                            <ProjectHeader projectId={projectId} />
+                        </Suspense>
+                    </ErrorBoundary>
+                    <ErrorBoundary fallback={<p>Messages container error</p>}>
+                        <Suspense fallback={<p>Loading Messages...</p>}>
+                        <MessagesContainer 
+                            projectId={projectId}
+                            activeFragment={activeFragment}
+                            setActiveFragment={setActiveFragment}
+                            />
+                        </Suspense>
+                    </ErrorBoundary>
                 </ResizablePanel>
                 <ResizableHandle withHandle />
                 <ResizablePanel
                     defaultSize={65}
                     minSize={50}
                 >
-                    {/* <Tabs 
-                        className="h-full gap-y-0"
-                        defaultValue="preview"
-                        value={tabState}
-                        onValueChange={(value) => setTebState(value as "preview" | "code")}
-                    >
-                        <div className="w-full flex items-center p-2 border-b gap-x-2">
-                            <TabsList className="h-0 p-0 border rounded-md">
-                                <TabsTrigger value="preview" className="rounded-md">
-                                    <EyeIcon /> <span>Demo</span>
-                                </TabsTrigger>
-                                <TabsTrigger value="code" className="rounded-md">
-                                    <CodeIcon /> <span>Code</span>
-                                </TabsTrigger>
-                            </TabsList>
-                            <div className="ml-auto flex items-center gap-x-2">
-                                <Button asChild size="sm" variant="default">
-                                    <Link href="/pricing">
-                                        <CrownIcon /> Upgrade                                
-                                    </Link>
-                                </Button>
-                            </div>
-                        </div>
-                        <TabsContent value="preview">
-                            {!!activeFragment && <FragmentWeb data = {activeFragment}/>}
-                        </TabsContent>
-                        <TabsContent value="code">
-                            <p>TODO: Code</p>
-                        </TabsContent>
-                    </Tabs> */}
                     <Tabs 
                 className="h-full flex flex-col" 
                 value={tabState}
@@ -88,8 +62,7 @@ export const ProjectView = ({ projectId }: Props) => {
                 <div className="w-full flex items-center p-2 border-b gap-x-2 bg-background">
                     {/* The Track (Gray background) */}
                     <TabsList className="relative h-9 p-1 bg-muted rounded-lg border-none">
-                        
-                        {/* DEMO TAB */}
+
                         <TabsTrigger 
                             value="preview" 
                             className="relative z-10 flex items-center gap-x-2 px-3 h-full rounded-md data-[state=active]:bg-transparent data-[state=active]:shadow-none transition-colors"

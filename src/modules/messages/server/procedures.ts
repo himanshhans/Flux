@@ -3,6 +3,10 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { inngest } from "@/inngest/client";
 import { TRPCError } from "@trpc/server";
+import {
+    messageAttachmentsSchema,
+    messageValueSchema,
+} from "../shared";
 
 export const messagesRouter = createTRPCRouter({
     getMany: protectedProcedure
@@ -21,6 +25,7 @@ export const messagesRouter = createTRPCRouter({
             },
             include: {
                 fragment: true,
+                attachments: true,
             },
             orderBy: {
                 updatedAt: "asc",
@@ -35,11 +40,13 @@ export const messagesRouter = createTRPCRouter({
     create: protectedProcedure
       .input(
         z.object({
-            value: z.string()
-                .min(1, { message: "Value is required"})
-                .max(15000, { message: "Value is too long" }),
+            value: messageValueSchema,
             projectId: z.string().min(1, { message: "Project ID is required" }),
-        }),
+            attachments: messageAttachmentsSchema.default([]),
+        }).refine(
+            (value) => value.value.length > 0 || value.attachments.length > 0,
+            { message: "Message or attachment is required", path: ["value"] },
+        ),
       )
       .mutation(async ({ input, ctx }) => {
         const existingProject = await prisma.project.findUnique({
@@ -60,6 +67,18 @@ export const messagesRouter = createTRPCRouter({
                 content: input.value,
                 role: "USER",
                 type: "RESULT",
+                attachments: {
+                    create: input.attachments.map((attachment) => ({
+                        type: attachment.type,
+                        url: attachment.url,
+                        name: attachment.name,
+                        mimeType: attachment.mimeType,
+                        size: attachment.size,
+                    })),
+                },
+            },
+            include: {
+                attachments: true,
             },
         });
         await inngest.send({
@@ -67,6 +86,7 @@ export const messagesRouter = createTRPCRouter({
             data: {
                 value: input.value,
                 projectId: input.projectId,
+                attachments: input.attachments,
             },
         });
 
