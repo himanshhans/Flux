@@ -3,7 +3,7 @@ import { createAgent, createNetwork, createState, createTool, type Message, open
 import { Sandbox } from "@e2b/code-interpreter";
 import { getSandbox, lastAssistantTextMessageContent } from "./utils";
 import { z } from "zod";
-import { FRAGMENT_TITLE_PROMPT, PROMPT, RESPONSE_PROMPT } from "@/prompt";
+import { FRAGMENT_TITLE_PROMPT, PROMPT, RESPONSE_PROMPT, TAILOR_PROMPT } from "@/prompt";
 import { prisma } from "@/lib/db";
 import { SANDBOX_TIMEOUT } from "./types";
 import type { MessageAttachmentInput } from "@/modules/messages/shared";
@@ -96,7 +96,7 @@ export const codeAgentFunction = inngest.createFunction(
     const codeAgent = createAgent<AgentState>({
     name: 'code-agent',
     description: 'An expert coding agent',
-    system: PROMPT,
+    system: TAILOR_PROMPT,
     model: openai({
       model: CODE_MODEL,
       defaultParameters: {
