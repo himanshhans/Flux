@@ -6,7 +6,11 @@ import { z } from "zod";
 import { FRAGMENT_TITLE_PROMPT, PROMPT, RESPONSE_PROMPT, TAILOR_PROMPT } from "@/prompt";
 import { prisma } from "@/lib/db";
 import { SANDBOX_TIMEOUT } from "./types";
-import type { MessageAttachmentInput } from "@/modules/messages/shared";
+import {
+  DEFAULT_AGENT_MODE,
+  type AgentMode,
+  type MessageAttachmentInput,
+} from "@/modules/messages/shared";
 import { analyzeDesignReferences, buildVisionBrief } from "./vision";
 
 interface AgentState {
@@ -93,10 +97,14 @@ export const codeAgentFunction = inngest.createFunction(
       },
     );
 
+    const selectedMode: AgentMode =
+      event.data.mode === "TAILOR" ? "TAILOR" : DEFAULT_AGENT_MODE;
+    const selectedPrompt = selectedMode === "TAILOR" ? TAILOR_PROMPT : PROMPT;
+
     const codeAgent = createAgent<AgentState>({
     name: 'code-agent',
     description: 'An expert coding agent',
-    system: TAILOR_PROMPT,
+    system: selectedPrompt,
     model: openai({
       model: CODE_MODEL,
       defaultParameters: {

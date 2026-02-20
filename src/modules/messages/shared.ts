@@ -3,6 +3,13 @@ import { z } from "zod";
 export const MAX_MESSAGE_LENGTH = 50000;
 export const MAX_ATTACHMENTS = 5;
 export const MAX_IMAGE_ATTACHMENT_SIZE_BYTES = 2 * 1024 * 1024;
+export const agentModeSchema = z.enum(["STANDARD", "TAILOR"]);
+export type AgentMode = z.infer<typeof agentModeSchema>;
+export const DEFAULT_AGENT_MODE: AgentMode = "STANDARD";
+export const AGENT_MODE_OPTIONS: Array<{ value: AgentMode; label: string }> = [
+  { value: "STANDARD", label: "Standard mode" },
+  { value: "TAILOR", label: "Tailor mode" },
+];
 
 export const messageAttachmentSchema = z
   .object({

@@ -4,6 +4,8 @@ import { prisma } from "@/lib/db";
 import { inngest } from "@/inngest/client";
 import { TRPCError } from "@trpc/server";
 import {
+    DEFAULT_AGENT_MODE,
+    agentModeSchema,
     messageAttachmentsSchema,
     messageValueSchema,
 } from "../shared";
@@ -43,6 +45,7 @@ export const messagesRouter = createTRPCRouter({
             value: messageValueSchema,
             projectId: z.string().min(1, { message: "Project ID is required" }),
             attachments: messageAttachmentsSchema.default([]),
+            mode: agentModeSchema.default(DEFAULT_AGENT_MODE),
         }).refine(
             (value) => value.value.length > 0 || value.attachments.length > 0,
             { message: "Message or attachment is required", path: ["value"] },
@@ -87,6 +90,7 @@ export const messagesRouter = createTRPCRouter({
                 value: input.value,
                 projectId: input.projectId,
                 attachments: input.attachments,
+                mode: input.mode,
             },
         });
 

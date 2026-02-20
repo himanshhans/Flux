@@ -23,9 +23,19 @@ import { Form, FormField } from "@/components/ui/form";
 import { useRouter } from "next/navigation";
 import { Input } from "@/components/ui/input";
 import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "@/components/ui/select";
+import {
+    AGENT_MODE_OPTIONS,
+    DEFAULT_AGENT_MODE,
     MAX_ATTACHMENTS,
     MAX_IMAGE_ATTACHMENT_SIZE_BYTES,
     MAX_MESSAGE_LENGTH,
+    agentModeSchema,
     type MessageAttachmentInput,
 } from "@/modules/messages/shared";
 
@@ -34,6 +44,7 @@ import { PROJECT_TEMPLATES } from "../../constants";
 const formSchema = z.object({
     value: z.string()
         .max(MAX_MESSAGE_LENGTH, { message: "Value is too long" }),
+    mode: agentModeSchema,
 })
 
 export const ProjectForm = () => {
@@ -47,6 +58,7 @@ export const ProjectForm = () => {
         mode: "onChange",
         defaultValues: {
             value: "",
+            mode: DEFAULT_AGENT_MODE,
         },
     });
 
@@ -78,6 +90,7 @@ export const ProjectForm = () => {
         await createProject.mutateAsync({
             value: values.value.trim(),
             attachments,
+            mode: values.mode,
         });
     };
 
@@ -225,6 +238,28 @@ export const ProjectForm = () => {
                     )}
                 />
                 <div className="flex items-center gap-2 pt-2">
+                    <FormField
+                        control={form.control}
+                        name="mode"
+                        render={({ field }) => (
+                            <Select
+                                disabled={isPending}
+                                value={field.value}
+                                onValueChange={field.onChange}
+                            >
+                                <SelectTrigger size="sm" className="w-40">
+                                    <SelectValue placeholder="Choose mode" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {AGENT_MODE_OPTIONS.map((option) => (
+                                        <SelectItem key={option.value} value={option.value}>
+                                            {option.label}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        )}
+                    />
                     <input
                         ref={imageInputRef}
                         type="file"
