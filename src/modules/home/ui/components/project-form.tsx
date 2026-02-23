@@ -8,6 +8,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import Textareaautosize from "react-textarea-autosize";
 import {
     ArrowUpIcon,
+    FileTextIcon,
     ImagePlusIcon,
     Link2Icon,
     Loader2Icon,
@@ -33,6 +34,7 @@ import {
     AGENT_MODE_OPTIONS,
     DEFAULT_AGENT_MODE,
     MAX_ATTACHMENTS,
+    MAX_DOCUMENT_ATTACHMENT_SIZE_BYTES,
     MAX_IMAGE_ATTACHMENT_SIZE_BYTES,
     MAX_MESSAGE_LENGTH,
     agentModeSchema,
@@ -52,6 +54,7 @@ export const ProjectForm = () => {
     const trpc = useTRPC();
     const clerk = useClerk();
     const imageInputRef = useRef<HTMLInputElement>(null);
+    const documentInputRef = useRef<HTMLInputElement>(null);
     const queryClient = useQueryClient();
     const form = useForm<z.infer<typeof formSchema>>({
         resolver: zodResolver(formSchema),
@@ -102,11 +105,26 @@ export const ProjectForm = () => {
                     resolve(reader.result);
                     return;
                 }
-                reject(new Error("Failed to read image"));
+                reject(new Error("Failed to read file"));
             };
-            reader.onerror = () => reject(new Error("Failed to read image"));
+            reader.onerror = () => reject(new Error("Failed to read file"));
             reader.readAsDataURL(file);
         });
+    };
+
+    const getDocumentType = (file: File): "PDF" | "TEXT" | null => {
+        const mimeType = (file.type ?? "").toLowerCase();
+        const fileName = file.name.toLowerCase();
+
+        if (mimeType === "application/pdf" || fileName.endsWith(".pdf")) {
+            return "PDF";
+        }
+
+        if (mimeType.startsWith("text/") || fileName.endsWith(".txt")) {
+            return "TEXT";
+        }
+
+        return null;
     };
 
     const onImageSelect = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -185,6 +203,55 @@ export const ProjectForm = () => {
         setFigmaUrl("");
     };
 
+    const onDocumentSelect = async (event: ChangeEvent<HTMLInputElement>) => {
+        const files = event.target.files;
+        if (!files || files.length === 0) {
+            return;
+        }
+
+        const availableSlots = MAX_ATTACHMENTS - attachments.length;
+        if (availableSlots <= 0) {
+            toast.error(`You can only attach up to ${MAX_ATTACHMENTS} items.`);
+            event.target.value = "";
+            return;
+        }
+
+        const selectedFiles = Array.from(files).slice(0, availableSlots);
+        const nextAttachments: MessageAttachmentInput[] = [];
+
+        for (const file of selectedFiles) {
+            const documentType = getDocumentType(file);
+            if (!documentType) {
+                toast.error(`${file.name} must be a PDF or TXT file.`);
+                continue;
+            }
+
+            if (file.size > MAX_DOCUMENT_ATTACHMENT_SIZE_BYTES) {
+                toast.error(`${file.name} exceeds 5MB limit.`);
+                continue;
+            }
+
+            try {
+                const dataUrl = await readAsDataUrl(file);
+                nextAttachments.push({
+                    type: documentType,
+                    url: dataUrl,
+                    name: file.name,
+                    mimeType: file.type,
+                    size: file.size,
+                });
+            } catch {
+                toast.error(`Failed to attach ${file.name}.`);
+            }
+        }
+
+        if (nextAttachments.length > 0) {
+            setAttachments((prev) => [...prev, ...nextAttachments]);
+        }
+
+        event.target.value = "";
+    };
+
     const removeAttachment = (index: number) => {
         setAttachments((prev) => prev.filter((_, currentIndex) => currentIndex !== index));
     };
@@ -237,7 +304,7 @@ export const ProjectForm = () => {
                         />
                     )}
                 />
-                <div className="flex items-center gap-2 pt-2">
+                <div className="flex flex-wrap items-center gap-2 pt-2">
                     <FormField
                         control={form.control}
                         name="mode"
@@ -268,6 +335,14 @@ export const ProjectForm = () => {
                         className="hidden"
                         onChange={onImageSelect}
                     />
+                    <input
+                        ref={documentInputRef}
+                        type="file"
+                        accept=".pdf,.txt,text/plain,application/pdf"
+                        multiple
+                        className="hidden"
+                        onChange={onDocumentSelect}
+                    />
                     <Button
                         type="button"
                         variant="outline"
@@ -277,6 +352,16 @@ export const ProjectForm = () => {
                     >
                         <ImagePlusIcon className="size-4" />
                         Add Image
+                    </Button>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => documentInputRef.current?.click()}
+                        disabled={isPending || attachments.length >= MAX_ATTACHMENTS}
+                    >
+                        <FileTextIcon className="size-4" />
+                        Add File
                     </Button>
                     <div className="flex items-center gap-2 flex-1">
                         <Input
@@ -327,7 +412,7 @@ export const ProjectForm = () => {
                                             {attachment.name ?? "Image"}
                                         </p>
                                     </div>
-                                ) : (
+                                ) : attachment.type === "FIGMA" ? (
                                     <a
                                         href={attachment.url}
                                         target="_blank"
@@ -337,6 +422,13 @@ export const ProjectForm = () => {
                                         <Link2Icon className="size-3" />
                                         {attachment.url}
                                     </a>
+                                ) : (
+                                    <div className="flex items-center gap-2 text-xs text-muted-foreground max-w-56">
+                                        <FileTextIcon className="size-3.5 shrink-0" />
+                                        <span className="truncate">
+                                            {attachment.name ?? (attachment.type === "PDF" ? "PDF file" : "Text file")}
+                                        </span>
+                                    </div>
                                 )}
                             </div>
                         ))}

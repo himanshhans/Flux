@@ -61,7 +61,7 @@ export const MessagesContainer = ({ projectId, activeFragment, setActiveFragment
     const onRerun = async (
         content: string,
         attachments: {
-            type: "IMAGE" | "FIGMA";
+            type: "IMAGE" | "FIGMA" | "PDF" | "TEXT";
             url: string;
             name: string | null;
             mimeType: string | null;

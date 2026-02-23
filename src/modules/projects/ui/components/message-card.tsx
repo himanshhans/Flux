@@ -6,13 +6,13 @@ import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import { useEffect, useState } from "react";
 import Image from "next/image"; 
-import { Code2Icon, ChevronRightIcon, Link2Icon, RotateCcwIcon } from "lucide-react";
+import { Code2Icon, ChevronRightIcon, FileTextIcon, Link2Icon, RotateCcwIcon } from "lucide-react";
 
 interface UserMessageProps {
     content: string;
     attachments: {
         id: string;
-        type: "IMAGE" | "FIGMA";
+        type: "IMAGE" | "FIGMA" | "PDF" | "TEXT";
         url: string;
         name: string | null;
     }[];
@@ -49,7 +49,7 @@ const UserMessage = ({ content, attachments, onRerun, isRerunPending }: UserMess
                                             {attachment.name ?? "Image reference"}
                                         </p>
                                     </div>
-                                ) : (
+                                ) : attachment.type === "FIGMA" ? (
                                     <a
                                         href={attachment.url}
                                         target="_blank"
@@ -58,6 +58,15 @@ const UserMessage = ({ content, attachments, onRerun, isRerunPending }: UserMess
                                     >
                                         <Link2Icon className="size-4" />
                                         {attachment.url}
+                                    </a>
+                                ) : (
+                                    <a
+                                        href={attachment.url}
+                                        download={attachment.name ?? undefined}
+                                        className="inline-flex items-center gap-2 text-sm text-primary hover:underline break-all"
+                                    >
+                                        <FileTextIcon className="size-4" />
+                                        {attachment.name ?? (attachment.type === "PDF" ? "PDF file" : "Text file")}
                                     </a>
                                 )}
                             </div>
@@ -206,7 +215,7 @@ interface MessageCardProps {
     fragment: Fragment | null;
     attachments: {
         id: string;
-        type: "IMAGE" | "FIGMA";
+        type: "IMAGE" | "FIGMA" | "PDF" | "TEXT";
         url: string;
         name: string | null;
     }[];

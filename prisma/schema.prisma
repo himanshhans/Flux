@@ -36,6 +36,8 @@ enum MessageType {
 enum AttachmentType {
   IMAGE
   FIGMA
+  PDF
+  TEXT
 }
 
 model Message {

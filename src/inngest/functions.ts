@@ -21,9 +21,45 @@ interface AgentState {
 const CODE_MODEL = process.env.OPENAI_CODE_MODEL ?? "gpt-5.1";
 
 type AttachmentContextItem = {
-  type: "IMAGE" | "FIGMA";
+  type: "IMAGE" | "FIGMA" | "PDF" | "TEXT";
   url: string;
   name?: string | null;
+  mimeType?: string | null;
+};
+
+const MAX_TEXT_ATTACHMENT_CHARS = 12000;
+
+const parseDataUrl = (value: string) => {
+  const match = /^data:([^;,]+)?(?:;charset=[^;,]+)?(;base64)?,([\s\S]*)$/i.exec(value);
+  if (!match) {
+    return null;
+  }
+
+  return {
+    mimeType: (match[1] || "").toLowerCase(),
+    isBase64: Boolean(match[2]),
+    data: match[3] ?? "",
+  };
+};
+
+const extractTextFromAttachment = (attachment: AttachmentContextItem) => {
+  if (attachment.type !== "TEXT") {
+    return "";
+  }
+
+  const parsed = parseDataUrl(attachment.url);
+  if (!parsed || (!parsed.mimeType.startsWith("text/") && attachment.mimeType !== "text/plain")) {
+    return "";
+  }
+
+  try {
+    const decoded = parsed.isBase64
+      ? Buffer.from(parsed.data, "base64").toString("utf-8")
+      : decodeURIComponent(parsed.data);
+    return decoded.trim().slice(0, MAX_TEXT_ATTACHMENT_CHARS);
+  } catch {
+    return "";
+  }
 };
 
 const getAttachmentContext = (attachments: AttachmentContextItem[]) => {
@@ -34,6 +70,21 @@ const getAttachmentContext = (attachments: AttachmentContextItem[]) => {
   const lines = attachments.map((attachment, index) => {
     if (attachment.type === "FIGMA") {
       return `${index + 1}. Figma design: ${attachment.url}`;
+    }
+
+    if (attachment.type === "PDF") {
+      const name = attachment.name ? ` (${attachment.name})` : "";
+      return `${index + 1}. PDF reference${name} attached`;
+    }
+
+    if (attachment.type === "TEXT") {
+      const name = attachment.name ? ` (${attachment.name})` : "";
+      const text = extractTextFromAttachment(attachment);
+      if (text) {
+        return `${index + 1}. Text reference${name} content:\n${text}`;
+      }
+
+      return `${index + 1}. Text reference${name} attached`;
     }
 
     const name = attachment.name ? ` (${attachment.name})` : "";
