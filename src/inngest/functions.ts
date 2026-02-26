@@ -3,15 +3,15 @@ import { createAgent, createNetwork, createState, createTool, type Message, open
 import { Sandbox } from "@e2b/code-interpreter";
 import { getSandbox, lastAssistantTextMessageContent } from "./utils";
 import { z } from "zod";
-import { FRAGMENT_TITLE_PROMPT, PROMPT, RESPONSE_PROMPT, TAILOR_PROMPT } from "@/prompt";
+import { CLONE_PROMPT, FRAGMENT_TITLE_PROMPT, PROMPT, RESPONSE_PROMPT, TAILOR_PROMPT } from "@/prompt";
 import { prisma } from "@/lib/db";
 import { SANDBOX_TIMEOUT } from "./types";
 import {
-  DEFAULT_AGENT_MODE,
   type AgentMode,
   type MessageAttachmentInput,
+  resolveAgentMode,
 } from "@/modules/messages/shared";
-import { analyzeDesignReferences, buildVisionBrief } from "./vision";
+import { analyzeDesignReferences, buildVisionBrief, type VisionAnalysis } from "./vision";
 
 interface AgentState {
   summary: string;
@@ -60,6 +60,22 @@ const extractTextFromAttachment = (attachment: AttachmentContextItem) => {
   } catch {
     return "";
   }
+};
+
+const hasSufficientVisionDetail = (analysis: VisionAnalysis | null) => {
+  if (!analysis) {
+    return false;
+  }
+
+  const detailCount =
+    analysis.pageStructure.length +
+    analysis.layout.length +
+    analysis.components.length +
+    analysis.textContent.length +
+    analysis.styleTokens.colors.length +
+    analysis.styleTokens.typography.length;
+
+  return Boolean(analysis.summary.trim()) && detailCount >= 6;
 };
 
 const getAttachmentContext = (attachments: AttachmentContextItem[]) => {
@@ -148,9 +164,31 @@ export const codeAgentFunction = inngest.createFunction(
       },
     );
 
-    const selectedMode: AgentMode =
-      event.data.mode === "TAILOR" ? "TAILOR" : DEFAULT_AGENT_MODE;
-    const selectedPrompt = selectedMode === "TAILOR" ? TAILOR_PROMPT : PROMPT;
+    const attachments = (event.data.attachments ?? []) as MessageAttachmentInput[];
+
+    const requestedMode: AgentMode | undefined = (() => {
+      if (
+        event.data.mode === "STANDARD" ||
+        event.data.mode === "CLONE" ||
+        event.data.mode === "TAILOR"
+      ) {
+        return event.data.mode;
+      }
+
+      return undefined;
+    })();
+
+    const selectedMode = resolveAgentMode({
+      requestedMode,
+      value: event.data.value ?? "",
+      attachments,
+    });
+    const selectedPrompt =
+      selectedMode === "TAILOR"
+        ? TAILOR_PROMPT
+        : selectedMode === "CLONE"
+          ? `${CLONE_PROMPT}\n\n${PROMPT}`
+          : PROMPT;
 
     const codeAgent = createAgent<AgentState>({
     name: 'code-agent',
@@ -287,16 +325,54 @@ export const codeAgentFunction = inngest.createFunction(
       event.data.attachments ?? [],
     );
 
-    const visionAnalysis = await step.run("analyze-design-references", async () => {
+    const visionResult = await step.run("analyze-design-references", async () => {
       return await analyzeDesignReferences({
         userPrompt: event.data.value,
-        attachments: (event.data.attachments ?? []) as MessageAttachmentInput[],
+        attachments,
+        mode: selectedMode,
       });
     });
 
+    const visionAnalysis = visionResult.analysis;
     const visionBrief = buildVisionBrief(visionAnalysis);
+    const hasImageAttachment = attachments.some((attachment) => attachment.type === "IMAGE");
+    if (selectedMode === "CLONE" && hasImageAttachment && !hasSufficientVisionDetail(visionAnalysis)) {
+      await step.run("save-clone-vision-error", async () => {
+        const reasonLine = visionResult.reason ? ` Details: ${visionResult.reason}` : "";
+        return await prisma.message.create({
+          data: {
+            projectId: event.data.projectId,
+            content:
+              `I couldn't extract enough visual detail for a faithful clone. Please retry with a clearer, higher-resolution screenshot.${reasonLine}`,
+            role: "ASSISTANT",
+            type: "ERROR",
+          },
+        });
+      });
+
+      return {
+        url: "",
+        title: "Fragment",
+        files: {},
+        summary: "",
+      };
+    }
+
+    const modeBrief =
+      selectedMode === "CLONE"
+        ? [
+            "Execution mode: CLONE",
+            requestedMode
+              ? "- Clone mode was selected explicitly by the user."
+              : "- Clone mode was auto-detected from visual references and clone-style prompt wording.",
+            "- Strictly mirror the reference layout and visual language.",
+            "- Do not produce generic SaaS templates or unrelated sections.",
+          ].join("\n")
+        : "";
+
     const enrichedMessageInput = [
       messageInput,
+      modeBrief,
       visionBrief,
       visionBrief
         ? [

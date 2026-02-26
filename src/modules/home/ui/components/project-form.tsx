@@ -1,7 +1,7 @@
 "use client";
 import { z } from "zod";
 import { toast } from "sonner";
-import { useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useForm } from "react-hook-form";
 import { useClerk } from "@clerk/nextjs";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -38,6 +38,7 @@ import {
     MAX_IMAGE_ATTACHMENT_SIZE_BYTES,
     MAX_MESSAGE_LENGTH,
     agentModeSchema,
+    detectCloneMode,
     type MessageAttachmentInput,
 } from "@/modules/messages/shared";
 
@@ -67,12 +68,17 @@ export const ProjectForm = () => {
 
     const [attachments, setAttachments] = useState<MessageAttachmentInput[]>([]);
     const [figmaUrl, setFigmaUrl] = useState("");
+    const [isModeManuallySet, setIsModeManuallySet] = useState(false);
     
     const createProject = useMutation(trpc.projects.create.mutationOptions({
         onSuccess: (data) => {
-            form.reset();
+            form.reset({
+                value: "",
+                mode: DEFAULT_AGENT_MODE,
+            });
             setAttachments([]);
             setFigmaUrl("");
+            setIsModeManuallySet(false);
             queryClient.invalidateQueries(
                 trpc.projects.getMany.queryOptions(),
             );
@@ -93,7 +99,7 @@ export const ProjectForm = () => {
         await createProject.mutateAsync({
             value: values.value.trim(),
             attachments,
-            mode: values.mode,
+            mode: isModeManuallySet ? values.mode : undefined,
         });
     };
 
@@ -267,10 +273,33 @@ export const ProjectForm = () => {
     const [isFocused, setIsFocused] = useState(false);
     const isPending = createProject.isPending;
     const messageValue = form.watch("value");
+    const selectedMode = form.watch("mode");
     const hasMessageText = (messageValue ?? "").trim().length > 0;
     const hasAttachments = attachments.length > 0;
     const hasContent = hasMessageText || hasAttachments;
     const isButtonDisabled = isPending || !hasContent || !form.formState.isValid;
+    const isCloneModeAutoSelected = !isModeManuallySet && selectedMode === "CLONE";
+
+    useEffect(() => {
+        if (isModeManuallySet) {
+            return;
+        }
+
+        const nextMode = detectCloneMode({
+            value: messageValue ?? "",
+            attachments,
+        })
+            ? "CLONE"
+            : DEFAULT_AGENT_MODE;
+
+        if (selectedMode !== nextMode) {
+            form.setValue("mode", nextMode, {
+                shouldDirty: false,
+                shouldTouch: false,
+                shouldValidate: true,
+            });
+        }
+    }, [attachments, form, isModeManuallySet, messageValue, selectedMode]);
 
     return (
         <Form {...form}>
@@ -312,7 +341,10 @@ export const ProjectForm = () => {
                             <Select
                                 disabled={isPending}
                                 value={field.value}
-                                onValueChange={field.onChange}
+                                onValueChange={(value) => {
+                                    setIsModeManuallySet(true);
+                                    field.onChange(value);
+                                }}
                             >
                                 <SelectTrigger size="sm" className="w-40">
                                     <SelectValue placeholder="Choose mode" />
@@ -381,6 +413,11 @@ export const ProjectForm = () => {
                             Add Link
                         </Button>
                     </div>
+                    {isCloneModeAutoSelected && (
+                        <p className="w-full text-xs text-muted-foreground">
+                            Clone mode auto-selected from your prompt and visual references.
+                        </p>
+                    )}
                 </div>
                 {attachments.length > 0 && (
                     <div className="flex flex-wrap gap-2 pt-3">

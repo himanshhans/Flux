@@ -4,13 +4,67 @@ export const MAX_MESSAGE_LENGTH = 50000;
 export const MAX_ATTACHMENTS = 5;
 export const MAX_IMAGE_ATTACHMENT_SIZE_BYTES = 2 * 1024 * 1024;
 export const MAX_DOCUMENT_ATTACHMENT_SIZE_BYTES = 5 * 1024 * 1024;
-export const agentModeSchema = z.enum(["STANDARD", "TAILOR"]);
+export const agentModeSchema = z.enum(["STANDARD", "CLONE", "TAILOR"]);
 export type AgentMode = z.infer<typeof agentModeSchema>;
 export const DEFAULT_AGENT_MODE: AgentMode = "STANDARD";
 export const AGENT_MODE_OPTIONS: Array<{ value: AgentMode; label: string }> = [
   { value: "STANDARD", label: "Standard mode" },
+  { value: "CLONE", label: "Clone mode" },
   { value: "TAILOR", label: "Tailor mode" },
 ];
+
+const CLONE_INTENT_PATTERN =
+  /\b(clone|recreate|replicate|copy|match|mirror|same as|look like|pixel[-\s]?perfect|exact|identical)\b/i;
+
+const REFERENCE_BUILD_PATTERN =
+  /\b(build|create|make|implement)\b[\s\S]{0,80}\b(this|that|same)\b[\s\S]{0,80}\b(page|landing page|design|ui|layout|site|website|screen|screenshot|image|figma|reference)\b/i;
+
+const hasVisualReferenceAttachments = (
+  attachments: Array<Pick<MessageAttachmentInput, "type">>,
+) => {
+  return attachments.some((attachment) => {
+    return attachment.type === "IMAGE" || attachment.type === "FIGMA";
+  });
+};
+
+export const detectCloneMode = ({
+  value,
+  attachments,
+}: {
+  value: string;
+  attachments: Array<Pick<MessageAttachmentInput, "type">>;
+}) => {
+  if (!hasVisualReferenceAttachments(attachments)) {
+    return false;
+  }
+
+  const normalized = value.trim();
+  if (!normalized) {
+    return true;
+  }
+
+  if (CLONE_INTENT_PATTERN.test(normalized)) {
+    return true;
+  }
+
+  return REFERENCE_BUILD_PATTERN.test(normalized);
+};
+
+export const resolveAgentMode = ({
+  requestedMode,
+  value,
+  attachments,
+}: {
+  requestedMode?: AgentMode;
+  value: string;
+  attachments: Array<Pick<MessageAttachmentInput, "type">>;
+}): AgentMode => {
+  if (requestedMode) {
+    return requestedMode;
+  }
+
+  return detectCloneMode({ value, attachments }) ? "CLONE" : DEFAULT_AGENT_MODE;
+};
 
 export const messageAttachmentSchema = z
   .object({

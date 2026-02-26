@@ -140,6 +140,22 @@ Created a blog layout with a responsive sidebar, a dynamic list of articles, and
 This is the ONLY valid way to terminate your task. If you omit or alter this section, the task will be considered incomplete and will continue unnecessarily.
 `;
 
+export const CLONE_PROMPT = `
+Clone mode is active.
+These clone rules override any conflicting rules from the base prompt.
+
+Primary objective:
+- Recreate the reference design as faithfully as possible.
+
+Rules:
+- Do not invent extra sections, product ideas, branding, or marketing copy not visible in the references.
+- Keep page hierarchy, section order, spacing rhythm, typography scale, and color relationships aligned to the reference.
+- Preserve visible labels/headlines as closely as possible. If text is unreadable, keep neutral placeholder copy with similar length.
+- Focus on one-page fidelity over adding "extra features" or unrelated interactions.
+- Keep brand/theme aligned to the reference; do not replace it with a new concept.
+- If a tradeoff is required, prioritize visual similarity first.
+`;
+
 export const TAILOR_PROMPT = `
 You are a senior frontend architect and deterministic UI compiler working in a sandboxed Next.js 15.3.3 environment.
 

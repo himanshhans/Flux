@@ -1,6 +1,11 @@
 import type { MessageAttachmentInput } from "@/modules/messages/shared";
+import type { AgentMode } from "@/modules/messages/shared";
 
 const DEFAULT_VISION_MODEL = process.env.OPENAI_VISION_MODEL ?? "gpt-5.1-mini";
+const DEFAULT_CLONE_VISION_MODEL =
+  process.env.OPENAI_VISION_CLONE_MODEL ?? process.env.OPENAI_VISION_MODEL ?? "gpt-5.1";
+const DEFAULT_VISION_REPAIR_MODEL =
+  process.env.OPENAI_VISION_REPAIR_MODEL ?? process.env.OPENAI_VISION_MODEL ?? "gpt-5.1-mini";
 const VISION_MAX_RETRIES = 3;
 
 export interface VisionAnalysis {
@@ -20,6 +25,12 @@ export interface VisionAnalysis {
   interactions: string[];
   responsiveNotes: string[];
   implementationRisks: string[];
+}
+
+export interface VisionAnalysisResult {
+  analysis: VisionAnalysis | null;
+  status: "ok" | "skipped" | "failed";
+  reason?: string;
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -56,6 +67,27 @@ const extractResponseText = (payload: unknown): string => {
   return pieces.join("\n").trim();
 };
 
+const coerceVisionAnalysis = (parsed: Partial<VisionAnalysis>): VisionAnalysis => {
+  return {
+    summary: parsed.summary ?? "",
+    reconstructionGoals: parsed.reconstructionGoals ?? [],
+    pageStructure: parsed.pageStructure ?? [],
+    layout: parsed.layout ?? [],
+    components: parsed.components ?? [],
+    textContent: parsed.textContent ?? [],
+    styleTokens: {
+      colors: parsed.styleTokens?.colors ?? [],
+      typography: parsed.styleTokens?.typography ?? [],
+      spacing: parsed.styleTokens?.spacing ?? [],
+      radii: parsed.styleTokens?.radii ?? [],
+      shadows: parsed.styleTokens?.shadows ?? [],
+    },
+    interactions: parsed.interactions ?? [],
+    responsiveNotes: parsed.responsiveNotes ?? [],
+    implementationRisks: parsed.implementationRisks ?? [],
+  };
+};
+
 const parseVisionJson = (raw: string): VisionAnalysis | null => {
   const cleaned = raw
     .replace(/^```json\s*/i, "")
@@ -67,26 +99,98 @@ const parseVisionJson = (raw: string): VisionAnalysis | null => {
     return null;
   }
 
+  const candidates = [cleaned];
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    candidates.push(cleaned.slice(start, end + 1));
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate) as Partial<VisionAnalysis>;
+      return coerceVisionAnalysis(parsed);
+    } catch {
+      continue;
+    }
+  }
+
+  return null;
+};
+
+const createVisionRepairPrompt = (raw: string) => {
+  return [
+    "You are a JSON repair utility.",
+    "Convert the input into valid JSON with this exact shape and no extra keys:",
+    "{",
+    '  "summary": "string",',
+    '  "reconstructionGoals": ["string"],',
+    '  "pageStructure": ["string"],',
+    '  "layout": ["string"],',
+    '  "components": ["string"],',
+    '  "textContent": ["string"],',
+    '  "styleTokens": {',
+    '    "colors": ["string"],',
+    '    "typography": ["string"],',
+    '    "spacing": ["string"],',
+    '    "radii": ["string"],',
+    '    "shadows": ["string"]',
+    "  },",
+    '  "interactions": ["string"],',
+    '  "responsiveNotes": ["string"],',
+    '  "implementationRisks": ["string"]',
+    "}",
+    "Rules:",
+    "- Return JSON only. No markdown.",
+    "- If data is missing or truncated, keep best-known values and use empty arrays where needed.",
+    "- Keep entries concise.",
+    "Input:",
+    raw,
+  ].join("\n");
+};
+
+const repairVisionJson = async ({
+  apiKey,
+  raw,
+}: {
+  apiKey: string;
+  raw: string;
+}): Promise<VisionAnalysis | null> => {
+  if (!raw.trim()) {
+    return null;
+  }
+
   try {
-    const parsed = JSON.parse(cleaned) as Partial<VisionAnalysis>;
-    return {
-      summary: parsed.summary ?? "",
-      reconstructionGoals: parsed.reconstructionGoals ?? [],
-      pageStructure: parsed.pageStructure ?? [],
-      layout: parsed.layout ?? [],
-      components: parsed.components ?? [],
-      textContent: parsed.textContent ?? [],
-      styleTokens: {
-        colors: parsed.styleTokens?.colors ?? [],
-        typography: parsed.styleTokens?.typography ?? [],
-        spacing: parsed.styleTokens?.spacing ?? [],
-        radii: parsed.styleTokens?.radii ?? [],
-        shadows: parsed.styleTokens?.shadows ?? [],
+    const response = await fetch("https://api.openai.com/v1/responses", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
       },
-      interactions: parsed.interactions ?? [],
-      responsiveNotes: parsed.responsiveNotes ?? [],
-      implementationRisks: parsed.implementationRisks ?? [],
-    };
+      body: JSON.stringify({
+        model: DEFAULT_VISION_REPAIR_MODEL,
+        input: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "input_text",
+                text: createVisionRepairPrompt(raw),
+              },
+            ],
+          },
+        ],
+        max_output_tokens: 1200,
+      }),
+    });
+
+    if (!response.ok) {
+      return null;
+    }
+
+    const payload = (await response.json()) as unknown;
+    const repairedRaw = extractResponseText(payload);
+    return parseVisionJson(repairedRaw);
   } catch {
     return null;
   }
@@ -96,7 +200,17 @@ const hasImageAttachments = (attachments: MessageAttachmentInput[]) => {
   return attachments.some((attachment) => attachment.type === "IMAGE");
 };
 
-const createVisionPrompt = (userPrompt: string) => {
+const createVisionPrompt = (userPrompt: string, mode: AgentMode) => {
+  const fidelityRules =
+    mode === "CLONE"
+      ? [
+          "- In clone mode, do not reinterpret the design theme. Preserve the original visual identity.",
+          "- Capture exact visible text verbatim wherever legible (headline, nav items, CTA labels).",
+          "- If text is unreadable, mark it as unreadable instead of inventing new branded copy.",
+          "- Include top-to-bottom section boundaries so layout can be reconstructed one-to-one.",
+        ]
+      : [];
+
   return [
     "Analyze these reference images for precise UI reconstruction in Next.js + Tailwind.",
     "Output strict JSON only (no markdown) with this shape:",
@@ -124,6 +238,9 @@ const createVisionPrompt = (userPrompt: string) => {
     "- Include all visible text snippets that should appear in the UI.",
     "- If uncertain, mark as approximate explicitly.",
     "- Prioritize what must be matched for high visual similarity.",
+    "- Keep response concise enough to remain valid complete JSON; avoid long prose.",
+    "- Use short bullet-like phrases and keep each list to at most 8 items.",
+    ...fidelityRules,
     `User request: ${userPrompt || "No additional text prompt provided."}`,
   ].join("\n");
 };
@@ -131,19 +248,36 @@ const createVisionPrompt = (userPrompt: string) => {
 export const analyzeDesignReferences = async ({
   attachments,
   userPrompt,
+  mode = "STANDARD",
 }: {
   attachments: MessageAttachmentInput[];
   userPrompt: string;
-}): Promise<VisionAnalysis | null> => {
+  mode?: AgentMode;
+}): Promise<VisionAnalysisResult> => {
   if (!process.env.OPENAI_API_KEY || !hasImageAttachments(attachments)) {
-    return null;
+    if (!process.env.OPENAI_API_KEY) {
+      return {
+        analysis: null,
+        status: "skipped",
+        reason: "OPENAI_API_KEY is missing in the Inngest runtime.",
+      };
+    }
+
+    return {
+      analysis: null,
+      status: "skipped",
+      reason: "No IMAGE attachment found for vision analysis.",
+    };
   }
+
+  const model = mode === "CLONE" ? DEFAULT_CLONE_VISION_MODEL : DEFAULT_VISION_MODEL;
+  const maxOutputTokens = mode === "CLONE" ? 2200 : 1000;
 
   const imageAttachments = attachments.filter((attachment) => attachment.type === "IMAGE");
   const content: Array<Record<string, unknown>> = [
     {
       type: "input_text",
-      text: createVisionPrompt(userPrompt),
+      text: createVisionPrompt(userPrompt, mode),
     },
     ...imageAttachments.map((attachment) => ({
       type: "input_image",
@@ -162,14 +296,14 @@ export const analyzeDesignReferences = async ({
           Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
         },
         body: JSON.stringify({
-          model: DEFAULT_VISION_MODEL,
+          model,
           input: [
             {
               role: "user",
               content,
             },
           ],
-          max_output_tokens: 900,
+          max_output_tokens: maxOutputTokens,
         }),
       });
 
@@ -186,7 +320,34 @@ export const analyzeDesignReferences = async ({
 
       const payload = (await response.json()) as unknown;
       const rawText = extractResponseText(payload);
-      return parseVisionJson(rawText);
+      const analysis = parseVisionJson(rawText);
+
+      if (analysis) {
+        return {
+          analysis,
+          status: "ok",
+        };
+      }
+
+      const repaired = await repairVisionJson({
+        apiKey: process.env.OPENAI_API_KEY,
+        raw: rawText,
+      });
+
+      if (repaired) {
+        return {
+          analysis: repaired,
+          status: "ok",
+        };
+      }
+
+      lastError = new Error(
+        `Vision response could not be parsed as JSON. Raw output starts with: ${rawText.slice(0, 200)}`,
+      );
+      if (attempt < VISION_MAX_RETRIES) {
+        await wait(250 * 2 ** attempt);
+        continue;
+      }
     } catch (error) {
       lastError = error;
       if (attempt < VISION_MAX_RETRIES) {
@@ -199,7 +360,11 @@ export const analyzeDesignReferences = async ({
   if (lastError) {
     console.error("Vision analysis failed:", lastError);
   }
-  return null;
+  return {
+    analysis: null,
+    status: "failed",
+    reason: lastError instanceof Error ? lastError.message : "Unknown vision error.",
+  };
 };
 
 const formatList = (title: string, values: string[]) => {
