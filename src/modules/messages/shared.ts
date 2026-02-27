@@ -12,6 +12,13 @@ export const AGENT_MODE_OPTIONS: Array<{ value: AgentMode; label: string }> = [
   { value: "CLONE", label: "Clone mode" },
   { value: "TAILOR", label: "Tailor mode" },
 ];
+export const codingProviderSchema = z.enum(["GPT", "CLAUDE"]);
+export type CodingProvider = z.infer<typeof codingProviderSchema>;
+export const DEFAULT_CODING_PROVIDER: CodingProvider = "GPT";
+export const CODING_PROVIDER_OPTIONS: Array<{ value: CodingProvider; label: string }> = [
+  { value: "GPT", label: "GPT" },
+  { value: "CLAUDE", label: "Claude" },
+];
 
 const CLONE_INTENT_PATTERN =
   /\b(clone|recreate|replicate|copy|match|mirror|same as|look like|pixel[-\s]?perfect|exact|identical)\b/i;

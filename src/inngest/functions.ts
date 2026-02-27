@@ -1,5 +1,5 @@
 import { inngest } from "./client";
-import { createAgent, createNetwork, createState, createTool, type Message, openai, type Tool } from '@inngest/agent-kit';
+import { anthropic, createAgent, createNetwork, createState, createTool, type Message, openai, type Tool } from '@inngest/agent-kit';
 import { Sandbox } from "@e2b/code-interpreter";
 import { getSandbox, lastAssistantTextMessageContent } from "./utils";
 import { z } from "zod";
@@ -7,7 +7,9 @@ import { CLONE_PROMPT, FRAGMENT_TITLE_PROMPT, PROMPT, RESPONSE_PROMPT, TAILOR_PR
 import { prisma } from "@/lib/db";
 import { SANDBOX_TIMEOUT } from "./types";
 import {
+  DEFAULT_CODING_PROVIDER,
   type AgentMode,
+  type CodingProvider,
   type MessageAttachmentInput,
   resolveAgentMode,
 } from "@/modules/messages/shared";
@@ -18,7 +20,9 @@ interface AgentState {
   files: { [path: string]: string };
 };
 
-const CODE_MODEL = process.env.OPENAI_CODE_MODEL ?? "gpt-5.1";
+const OPENAI_CODE_MODEL = process.env.OPENAI_CODE_MODEL ?? "gpt-5.1";
+const ANTHROPIC_CODE_MODEL = process.env.ANTHROPIC_CODE_MODEL ?? "claude-sonnet-4-20250514";
+const ANTHROPIC_CODE_MAX_TOKENS = Number(process.env.ANTHROPIC_CODE_MAX_TOKENS ?? "6400");
 
 type AttachmentContextItem = {
   type: "IMAGE" | "FIGMA" | "PDF" | "TEXT";
@@ -183,6 +187,50 @@ export const codeAgentFunction = inngest.createFunction(
       value: event.data.value ?? "",
       attachments,
     });
+
+    const selectedCodingProvider: CodingProvider =
+      event.data.codingProvider === "CLAUDE" || event.data.codingProvider === "GPT"
+        ? event.data.codingProvider
+        : DEFAULT_CODING_PROVIDER;
+
+    if (selectedCodingProvider === "CLAUDE" && !process.env.ANTHROPIC_API_KEY) {
+      await step.run("save-claude-config-error", async () => {
+        return await prisma.message.create({
+          data: {
+            projectId: event.data.projectId,
+            content: "Claude was selected, but ANTHROPIC_API_KEY is missing in the Inngest runtime.",
+            role: "ASSISTANT",
+            type: "ERROR",
+          },
+        });
+      });
+
+      return {
+        url: "",
+        title: "Fragment",
+        files: {},
+        summary: "",
+      };
+    }
+
+    const codeModel =
+      selectedCodingProvider === "CLAUDE"
+        ? anthropic({
+            model: ANTHROPIC_CODE_MODEL,
+            defaultParameters: {
+              temperature: 0,
+              max_tokens: Number.isFinite(ANTHROPIC_CODE_MAX_TOKENS)
+                ? ANTHROPIC_CODE_MAX_TOKENS
+                : 6400,
+            },
+          })
+        : openai({
+            model: OPENAI_CODE_MODEL,
+            defaultParameters: {
+              temperature: 0,
+            },
+          });
+
     const selectedPrompt =
       selectedMode === "TAILOR"
         ? TAILOR_PROMPT
@@ -194,12 +242,7 @@ export const codeAgentFunction = inngest.createFunction(
     name: 'code-agent',
     description: 'An expert coding agent',
     system: selectedPrompt,
-    model: openai({
-      model: CODE_MODEL,
-      defaultParameters: {
-        temperature: 0,
-      },
-    }),
+    model: codeModel,
     tools: [
       createTool({
         name: "terminal",

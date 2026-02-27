@@ -5,6 +5,7 @@ import { inngest } from "@/inngest/client";
 import { TRPCError } from "@trpc/server";
 import {
     agentModeSchema,
+    codingProviderSchema,
     messageAttachmentsSchema,
     messageValueSchema,
 } from "../shared";
@@ -45,6 +46,7 @@ export const messagesRouter = createTRPCRouter({
             projectId: z.string().min(1, { message: "Project ID is required" }),
             attachments: messageAttachmentsSchema.default([]),
             mode: agentModeSchema.optional(),
+            codingProvider: codingProviderSchema.optional(),
         }).refine(
             (value) => value.value.length > 0 || value.attachments.length > 0,
             { message: "Message or attachment is required", path: ["value"] },
@@ -90,6 +92,7 @@ export const messagesRouter = createTRPCRouter({
                 projectId: input.projectId,
                 attachments: input.attachments,
                 mode: input.mode,
+                codingProvider: input.codingProvider,
             },
         });
 

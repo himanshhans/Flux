@@ -32,12 +32,15 @@ import {
 } from "@/components/ui/select";
 import {
     AGENT_MODE_OPTIONS,
+    CODING_PROVIDER_OPTIONS,
+    DEFAULT_CODING_PROVIDER,
     DEFAULT_AGENT_MODE,
     MAX_ATTACHMENTS,
     MAX_DOCUMENT_ATTACHMENT_SIZE_BYTES,
     MAX_IMAGE_ATTACHMENT_SIZE_BYTES,
     MAX_MESSAGE_LENGTH,
     agentModeSchema,
+    codingProviderSchema,
     detectCloneMode,
     type MessageAttachmentInput,
 } from "@/modules/messages/shared";
@@ -48,6 +51,7 @@ const formSchema = z.object({
     value: z.string()
         .max(MAX_MESSAGE_LENGTH, { message: "Value is too long" }),
     mode: agentModeSchema,
+    codingProvider: codingProviderSchema,
 })
 
 export const ProjectForm = () => {
@@ -63,6 +67,7 @@ export const ProjectForm = () => {
         defaultValues: {
             value: "",
             mode: DEFAULT_AGENT_MODE,
+            codingProvider: DEFAULT_CODING_PROVIDER,
         },
     });
 
@@ -75,6 +80,7 @@ export const ProjectForm = () => {
             form.reset({
                 value: "",
                 mode: DEFAULT_AGENT_MODE,
+                codingProvider: DEFAULT_CODING_PROVIDER,
             });
             setAttachments([]);
             setFigmaUrl("");
@@ -100,6 +106,7 @@ export const ProjectForm = () => {
             value: values.value.trim(),
             attachments,
             mode: isModeManuallySet ? values.mode : undefined,
+            codingProvider: values.codingProvider,
         });
     };
 
@@ -351,6 +358,28 @@ export const ProjectForm = () => {
                                 </SelectTrigger>
                                 <SelectContent>
                                     {AGENT_MODE_OPTIONS.map((option) => (
+                                        <SelectItem key={option.value} value={option.value}>
+                                            {option.label}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        )}
+                    />
+                    <FormField
+                        control={form.control}
+                        name="codingProvider"
+                        render={({ field }) => (
+                            <Select
+                                disabled={isPending}
+                                value={field.value}
+                                onValueChange={field.onChange}
+                            >
+                                <SelectTrigger size="sm" className="w-32">
+                                    <SelectValue placeholder="Choose model" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {CODING_PROVIDER_OPTIONS.map((option) => (
                                         <SelectItem key={option.value} value={option.value}>
                                             {option.label}
                                         </SelectItem>

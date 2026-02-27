@@ -6,6 +6,7 @@ import { generateSlug } from "random-word-slugs";
 import { TRPCError } from "@trpc/server";
 import {
     agentModeSchema,
+    codingProviderSchema,
     messageAttachmentsSchema,
     messageValueSchema,
 } from "@/modules/messages/shared";
@@ -47,6 +48,7 @@ export const projectsRouter = createTRPCRouter({
             value: messageValueSchema,
             attachments: messageAttachmentsSchema.default([]),
             mode: agentModeSchema.optional(),
+            codingProvider: codingProviderSchema.optional(),
         }).refine(
             (value) => value.value.length > 0 || value.attachments.length > 0,
             { message: "Message or attachment is required", path: ["value"] },
@@ -86,6 +88,7 @@ export const projectsRouter = createTRPCRouter({
                 projectId: createdProject.id,
                 attachments: input.attachments,
                 mode: input.mode,
+                codingProvider: input.codingProvider,
             },
         });
 
