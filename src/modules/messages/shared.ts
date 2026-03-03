@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const MAX_MESSAGE_LENGTH = 50000;
+export const MAX_MESSAGE_LENGTH = 100000;
 export const MAX_ATTACHMENTS = 5;
 export const MAX_IMAGE_ATTACHMENT_SIZE_BYTES = 2 * 1024 * 1024;
 export const MAX_DOCUMENT_ATTACHMENT_SIZE_BYTES = 5 * 1024 * 1024;

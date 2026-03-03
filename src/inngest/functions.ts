@@ -23,6 +23,13 @@ interface AgentState {
 const OPENAI_CODE_MODEL = process.env.OPENAI_CODE_MODEL ?? "gpt-5.1";
 const ANTHROPIC_CODE_MODEL = process.env.ANTHROPIC_CODE_MODEL ?? "claude-sonnet-4-20250514";
 const ANTHROPIC_CODE_MAX_TOKENS = Number(process.env.ANTHROPIC_CODE_MAX_TOKENS ?? "6400");
+const CODE_AGENT_RUN_TIMEOUT_MS = Number(process.env.CODE_AGENT_RUN_TIMEOUT_MS ?? "420000");
+const DEFAULT_NETWORK_MAX_ITER = 15;
+const TAILOR_NETWORK_MAX_ITER = Number(process.env.TAILOR_NETWORK_MAX_ITER ?? "8");
+const DEFAULT_HISTORY_LIMIT = 7;
+const TAILOR_HISTORY_LIMIT = Number(process.env.TAILOR_HISTORY_LIMIT ?? "3");
+const TAILOR_HISTORY_CONTEXT_CHARS = Number(process.env.TAILOR_HISTORY_CONTEXT_CHARS ?? "8000");
+const MAX_TAILOR_JSON_INPUT_CHARS = Number(process.env.MAX_TAILOR_JSON_INPUT_CHARS ?? "160000");
 
 type AttachmentContextItem = {
   type: "IMAGE" | "FIGMA" | "PDF" | "TEXT";
@@ -32,6 +39,9 @@ type AttachmentContextItem = {
 };
 
 const MAX_TEXT_ATTACHMENT_CHARS = 12000;
+const MAX_TAILOR_JSON_SCAN_CHARS = 1_000_000;
+const JSON_CODE_BLOCK_REGEX = /```(?:json)?\s*([\s\S]*?)```/gi;
+const JSON_CONFIG_BLOCK_REGEX = /<JSON_CONFIG>\s*([\s\S]*?)\s*<\/JSON_CONFIG>/gi;
 
 const parseDataUrl = (value: string) => {
   const match = /^data:([^;,]+)?(?:;charset=[^;,]+)?(;base64)?,([\s\S]*)$/i.exec(value);
@@ -46,13 +56,25 @@ const parseDataUrl = (value: string) => {
   };
 };
 
-const extractTextFromAttachment = (attachment: AttachmentContextItem) => {
+const extractTextFromAttachment = (
+  attachment: AttachmentContextItem,
+  options?: { maxChars?: number },
+) => {
   if (attachment.type !== "TEXT") {
     return "";
   }
 
   const parsed = parseDataUrl(attachment.url);
-  if (!parsed || (!parsed.mimeType.startsWith("text/") && attachment.mimeType !== "text/plain")) {
+  const normalizedAttachmentMime = (attachment.mimeType ?? "").toLowerCase();
+  const isTextLikeMime =
+    parsed?.mimeType.startsWith("text/") ||
+    parsed?.mimeType === "application/json" ||
+    parsed?.mimeType === "application/octet-stream" ||
+    normalizedAttachmentMime.startsWith("text/") ||
+    normalizedAttachmentMime === "application/json" ||
+    normalizedAttachmentMime === "application/octet-stream";
+
+  if (!parsed || !isTextLikeMime) {
     return "";
   }
 
@@ -60,10 +82,114 @@ const extractTextFromAttachment = (attachment: AttachmentContextItem) => {
     const decoded = parsed.isBase64
       ? Buffer.from(parsed.data, "base64").toString("utf-8")
       : decodeURIComponent(parsed.data);
-    return decoded.trim().slice(0, MAX_TEXT_ATTACHMENT_CHARS);
+    const maxChars = options?.maxChars ?? MAX_TEXT_ATTACHMENT_CHARS;
+    return decoded.trim().slice(0, maxChars);
   } catch {
     return "";
   }
+};
+
+const isParsableJsonObject = (input: string) => {
+  const candidate = input.trim();
+  if (!candidate) {
+    return false;
+  }
+
+  try {
+    const parsed = JSON.parse(candidate) as unknown;
+    return typeof parsed === "object" && parsed !== null;
+  } catch {
+    return false;
+  }
+};
+
+const extractJsonCandidates = (input: string) => {
+  const trimmed = input.trim();
+  const candidates = new Set<string>();
+
+  if (!trimmed) {
+    return [];
+  }
+
+  candidates.add(trimmed);
+
+  for (const match of input.matchAll(JSON_CODE_BLOCK_REGEX)) {
+    if (match[1]) {
+      candidates.add(match[1].trim());
+    }
+  }
+
+  for (const match of input.matchAll(JSON_CONFIG_BLOCK_REGEX)) {
+    if (match[1]) {
+      candidates.add(match[1].trim());
+    }
+  }
+
+  const firstBrace = input.indexOf("{");
+  const lastBrace = input.lastIndexOf("}");
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    candidates.add(input.slice(firstBrace, lastBrace + 1).trim());
+  }
+
+  return Array.from(candidates).filter(Boolean);
+};
+
+const extractTailorJsonConfig = (value: string, attachments: AttachmentContextItem[]) => {
+  const candidateSources: string[] = [value];
+
+  for (const attachment of attachments) {
+    if (attachment.type !== "TEXT") {
+      continue;
+    }
+
+    const text = extractTextFromAttachment(attachment, {
+      maxChars: MAX_TAILOR_JSON_SCAN_CHARS,
+    });
+    if (text) {
+      candidateSources.push(text);
+    }
+  }
+
+  for (const source of candidateSources) {
+    const candidates = extractJsonCandidates(source);
+    for (const candidate of candidates) {
+      if (!isParsableJsonObject(candidate)) {
+        continue;
+      }
+
+      try {
+        const parsed = JSON.parse(candidate) as unknown;
+        const json = JSON.stringify(parsed);
+        if (!json) {
+          continue;
+        }
+
+        return json.slice(0, MAX_TAILOR_JSON_INPUT_CHARS);
+      } catch {
+        continue;
+      }
+    }
+  }
+
+  return null;
+};
+
+const getTailorVisualReferenceBlock = (attachments: AttachmentContextItem[]) => {
+  const lines: string[] = [];
+
+  for (const [index, attachment] of attachments.entries()) {
+    if (attachment.type === "FIGMA") {
+      lines.push(`${index + 1}. FIGMA: ${attachment.url}`);
+      continue;
+    }
+
+    if (attachment.type === "IMAGE") {
+      const name = attachment.name ? ` (${attachment.name})` : "";
+      lines.push(`${index + 1}. IMAGE${name}: attached screenshot reference`);
+    }
+  }
+
+  return lines.join("\n").trim();
 };
 
 const hasSufficientVisionDetail = (analysis: VisionAnalysis | null) => {
@@ -121,53 +247,32 @@ const formatMessageWithAttachments = (
   return `${content}${getAttachmentContext(attachments)}`.trim();
 };
 
+const withTimeout = async <T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  errorMessage: string,
+) => {
+  return await new Promise<T>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      reject(new Error(errorMessage));
+    }, timeoutMs);
+
+    promise
+      .then((value) => {
+        clearTimeout(timeout);
+        resolve(value);
+      })
+      .catch((error) => {
+        clearTimeout(timeout);
+        reject(error);
+      });
+  });
+};
+
 export const codeAgentFunction = inngest.createFunction(
   { id: "code-agent" },
   { event: "code-agent/run" },
   async ({ event, step }) => {
-    const sandboxId = await step.run("get-sandbox-id", async () =>{
-      const sandbox = await Sandbox.create("flux-nextjs-test-2");
-      await sandbox.setTimeout(SANDBOX_TIMEOUT);
-      return sandbox.sandboxId;
-    });
-
-    const previousMessages = await step.run("get-previous-messages", async () => {
-      const formattedMessages: Message[] = [];
-
-      const messages = await prisma.message.findMany({
-        where: {
-          projectId: event.data.projectId,
-        },
-        include: {
-          attachments: true,
-        },
-        orderBy: {
-          createdAt: "desc",
-        },
-        take: 7,
-      });
-
-      for (const message of messages) {
-        formattedMessages.push({
-          type: "text",
-          role: message.role === "ASSISTANT" ? "assistant" : "user",
-          content: formatMessageWithAttachments(message.content, message.attachments),
-        })
-      }
-
-      return formattedMessages.reverse();
-    });
-
-    const state = createState<AgentState>(
-      {
-        summary: "",
-        files: {},
-      },
-      {
-        messages: previousMessages,
-      },
-    );
-
     const attachments = (event.data.attachments ?? []) as MessageAttachmentInput[];
 
     const requestedMode: AgentMode | undefined = (() => {
@@ -187,6 +292,101 @@ export const codeAgentFunction = inngest.createFunction(
       value: event.data.value ?? "",
       attachments,
     });
+
+    const sandboxId = await step.run("get-sandbox-id", async () =>{
+      const sandbox = await Sandbox.create("flux-nextjs-test-2");
+      await sandbox.setTimeout(SANDBOX_TIMEOUT);
+      return sandbox.sandboxId;
+    });
+
+    const previousMessages = await step.run("get-previous-messages", async () => {
+      const formattedMessages: Message[] = [];
+
+      const messages = await prisma.message.findMany({
+        where: {
+          projectId: event.data.projectId,
+        },
+        include: {
+          attachments: true,
+        },
+        orderBy: {
+          createdAt: "desc",
+        },
+        take: selectedMode === "TAILOR" ? TAILOR_HISTORY_LIMIT : DEFAULT_HISTORY_LIMIT,
+      });
+
+      for (const message of messages) {
+        const formattedContent = formatMessageWithAttachments(message.content, message.attachments);
+        const boundedContent =
+          selectedMode === "TAILOR"
+            ? formattedContent.slice(0, TAILOR_HISTORY_CONTEXT_CHARS)
+            : formattedContent;
+
+        formattedMessages.push({
+          type: "text",
+          role: message.role === "ASSISTANT" ? "assistant" : "user",
+          content: boundedContent,
+        })
+      }
+
+      return formattedMessages.reverse();
+    });
+
+    const state = createState<AgentState>(
+      {
+        summary: "",
+        files: {},
+      },
+      {
+        messages: previousMessages,
+      },
+    );
+    const tailorJsonConfig =
+      selectedMode === "TAILOR"
+        ? extractTailorJsonConfig(
+            event.data.value ?? "",
+            attachments as AttachmentContextItem[],
+          )
+        : null;
+    const tailorVisualReferenceBlock =
+      selectedMode === "TAILOR"
+        ? getTailorVisualReferenceBlock(attachments as AttachmentContextItem[])
+        : "";
+
+    if (selectedMode === "TAILOR") {
+      const hasVisualReference = attachments.some((attachment) => {
+        return attachment.type === "FIGMA" || attachment.type === "IMAGE";
+      });
+      const hasJsonConfig = Boolean(tailorJsonConfig);
+
+      if (!hasVisualReference || !hasJsonConfig) {
+        const missing: string[] = [];
+        if (!hasJsonConfig) {
+          missing.push("parseable JSON_CONFIG");
+        }
+        if (!hasVisualReference) {
+          missing.push("visual reference (Figma URL or image)");
+        }
+
+        await step.run("save-tailor-input-error", async () => {
+          return await prisma.message.create({
+            data: {
+              projectId: event.data.projectId,
+              content: `Tailor mode requires both structured JSON config and a visual reference. Missing: ${missing.join(", ")}.`,
+              role: "ASSISTANT",
+              type: "ERROR",
+            },
+          });
+        });
+
+        return {
+          url: "",
+          title: "Fragment",
+          files: {},
+          summary: "",
+        };
+      }
+    }
 
     const selectedCodingProvider: CodingProvider =
       event.data.codingProvider === "CLAUDE" || event.data.codingProvider === "GPT"
@@ -350,7 +550,7 @@ export const codeAgentFunction = inngest.createFunction(
     const network = createNetwork<AgentState>({
       name: "coding-agent-network",
       agents: [codeAgent],
-      maxIter: 15,
+      maxIter: selectedMode === "TAILOR" ? TAILOR_NETWORK_MAX_ITER : DEFAULT_NETWORK_MAX_ITER,
       defaultState: state,
       router: async ({ network }) => {
         const summary = network.state.data.summary;
@@ -363,10 +563,26 @@ export const codeAgentFunction = inngest.createFunction(
       },
     });
 
-    const messageInput = formatMessageWithAttachments(
-      event.data.value,
-      event.data.attachments ?? [],
-    );
+    const messageInput =
+      selectedMode === "TAILOR"
+        ? [
+            `<JSON_CONFIG>`,
+            tailorJsonConfig ?? "",
+            `</JSON_CONFIG>`,
+            "",
+            `<FIGMA_SCREENSHOT>`,
+            tailorVisualReferenceBlock,
+            `</FIGMA_SCREENSHOT>`,
+            "",
+            `User request: ${event.data.value ?? ""}`,
+          ]
+            .filter(Boolean)
+            .join("\n")
+            .trim()
+        : formatMessageWithAttachments(
+            event.data.value,
+            event.data.attachments ?? [],
+          );
 
     const visionResult = await step.run("analyze-design-references", async () => {
       return await analyzeDesignReferences({
@@ -430,7 +646,35 @@ export const codeAgentFunction = inngest.createFunction(
       .join("\n\n")
       .trim();
 
-    const result = await network.run(enrichedMessageInput, { state });
+    let result: Awaited<ReturnType<typeof network.run>>;
+    try {
+      result = await withTimeout(
+        network.run(enrichedMessageInput, { state }),
+        CODE_AGENT_RUN_TIMEOUT_MS,
+        `Code generation timed out after ${Math.round(CODE_AGENT_RUN_TIMEOUT_MS / 1000)} seconds.`,
+      );
+    } catch (error) {
+      await step.run("save-network-timeout-error", async () => {
+        const reason = error instanceof Error ? error.message : "Unknown runtime failure.";
+        const modeLine = selectedMode === "TAILOR" ? "Tailor mode is strict and may need smaller JSON batches." : "";
+
+        return await prisma.message.create({
+          data: {
+            projectId: event.data.projectId,
+            content: `The coding run failed before completion. ${reason}${modeLine ? ` ${modeLine}` : ""}`,
+            role: "ASSISTANT",
+            type: "ERROR",
+          },
+        });
+      });
+
+      return {
+        url: "",
+        title: "Fragment",
+        files: {},
+        summary: "",
+      };
+    }
 
     const fragmentTitleGenerator = createAgent({
       name: "fragment-title-generator",

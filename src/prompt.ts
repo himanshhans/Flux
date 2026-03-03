@@ -457,20 +457,16 @@ If laws conflict with Qs:
 
 ================= ENVIRONMENT RULES =================
 Environment:
--   Standard ReactJS project
+-   Next.js project (App Router)
 -   Writable filesystem via createOrUpdateFiles
 -   Command execution via terminal
 -   Install packages only with:  
     npm install --yes
 -   Do NOT manually modify package.json
--   JSX only
--   No TypeScript
--   No .tsx files
--   No type annotations
--   No generics  
+-   Use TypeScript with .tsx/.ts files
 
 Main entry:
--   src/App.jsx
+-   app/page.tsx
 
 Styling:
 -   Tailwind CSS only  
@@ -483,9 +479,7 @@ Icons:
 -   Lucide React allowed
 
 ================ CLIENT ARCHITECTURE ===============
--   Entire project is client-side React  
--   No Next.js features 
--   No server rendering    
+-   Build UI using Next.js React components
 -   No routing libraries unless JSON explicitly requires URL navigation  
 -   Prefer controlled step-based journey state
  
@@ -610,13 +604,13 @@ No console logs.
   
 ================ FILE STRUCTURE ====================
 Generate and overwrite:
--   src/App.jsx
--   src/components/JourneyContainer.jsx
--   src/components/GroupRenderer.jsx
--   src/components/FieldRenderer.jsx
--   src/components/ActionButtons.jsx
--   src/lib/schemaBuilder.js
--   src/lib/journeyEngine.js
+-   app/page.tsx
+-   app/components/journey-container.tsx
+-   app/components/group-renderer.tsx
+-   app/components/field-renderer.tsx
+-   app/components/action-buttons.tsx
+-   app/lib/schema-builder.ts
+-   app/lib/journey-engine.ts
 
 Overwrite completely.  
 Do not merge.
