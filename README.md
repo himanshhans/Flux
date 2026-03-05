@@ -52,6 +52,43 @@ Users create a project, chat with the coding agent, attach references (image/Fig
    - fragment metadata (`sandboxUrl`, generated `files`, title)
 7. Workspace polls messages and updates preview/code panes in real time.
 
+## Architecture Diagram
+```text
+[User Input + Attachments]
+            |
+            v
+[Next.js UI (Home / Project Pages)]
+            |
+            v
+[tRPC API (/api/trpc)] ----> [Prisma + PostgreSQL]
+            |
+            v
+[Inngest Event (/api/inngest): code-agent/run]
+            |
+            v
+[Code Agent Orchestrator (Inngest)]
+      |               |               |
+      |               |               +----> [E2B Sandbox]
+      |               |
+      |               +----> [Vision Analysis] ----> [LLM Provider]
+      |
+      +----> [Coding LLM (GPT / Claude)]
+            |
+            v
+[Generated Fragment: sandboxUrl + files]
+            |
+            v
+[Saved Assistant Message + Fragment in DB]
+            |
+            v
+[UI Polling + Preview/Code Update]
+            |
+            +-------------------- feedback --------------------+
+                                                             |
+                                                             v
+                                     [Next Prompt / Rerun with Context]
+```
+
 ## Data Model (Prisma)
 - `Project`: user-owned project container
 - `Message`: chat item (`USER` or `ASSISTANT`, `RESULT` or `ERROR`)
