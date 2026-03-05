@@ -9,14 +9,14 @@ const Page = () => {
         <div className="flex flex-col items-center">
           <Image 
             src="/logo.svg"
-            alt="Weave"
+            alt="Flux"
             width={50}
             height={50}
             className="w-8 md:w-12 h-auto transition-all"
           />
         </div>
         <h1 className="text-2xl md:text-5xl font-bold text-center">
-          Build something with Weave
+          Build something with Flux
         </h1>
         <p className="text-lg md:text-xl text-muted-foreground text-center">
           Create websites and UIs by chatting with AI

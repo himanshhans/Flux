@@ -1,5 +1,5 @@
-# Weave
-Weave is an AI UI/code generation app built with Next.js, Clerk auth, tRPC, Prisma, Inngest, and E2B sandboxes.
+# Flux
+Flux is an AI UI/code generation app built with Next.js, Clerk auth, tRPC, Prisma, Inngest, and E2B sandboxes.
 
 Users create a project, chat with the coding agent, attach references (image/Figma/PDF/text), and get:
 - a generated app preview URL (sandbox)
