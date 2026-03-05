@@ -1,16 +1,15 @@
-import { z } from "zod";
+﻿import { z } from "zod";
 
 export const MAX_MESSAGE_LENGTH = 100000;
 export const MAX_ATTACHMENTS = 5;
 export const MAX_IMAGE_ATTACHMENT_SIZE_BYTES = 2 * 1024 * 1024;
 export const MAX_DOCUMENT_ATTACHMENT_SIZE_BYTES = 5 * 1024 * 1024;
-export const agentModeSchema = z.enum(["STANDARD", "CLONE", "TAILOR"]);
+export const agentModeSchema = z.enum(["STANDARD", "CLONE"]);
 export type AgentMode = z.infer<typeof agentModeSchema>;
 export const DEFAULT_AGENT_MODE: AgentMode = "STANDARD";
 export const AGENT_MODE_OPTIONS: Array<{ value: AgentMode; label: string }> = [
   { value: "STANDARD", label: "Standard mode" },
   { value: "CLONE", label: "Clone mode" },
-  { value: "TAILOR", label: "Tailor mode" },
 ];
 export const codingProviderSchema = z.enum(["GPT", "CLAUDE"]);
 export type CodingProvider = z.infer<typeof codingProviderSchema>;
@@ -143,3 +142,4 @@ export const messageValueSchema = z
   .transform((value) => value.trim());
 
 export type MessageAttachmentInput = z.infer<typeof messageAttachmentSchema>;
+

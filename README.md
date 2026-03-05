@@ -1,4 +1,4 @@
-# Flux
+﻿# Flux
 Flux is an AI UI/code generation app built with Next.js, Clerk auth, tRPC, Prisma, Inngest, and E2B sandboxes.
 
 Users create a project, chat with the coding agent, attach references (image/Figma/PDF/text), and get:
@@ -41,7 +41,7 @@ Users create a project, chat with the coding agent, attach references (image/Fig
 3. API writes user message + attachments to DB.
 4. API emits `code-agent/run` event to Inngest.
 5. Inngest function (`src/inngest/functions.ts`):
-   - selects mode (`STANDARD` / `CLONE` / `TAILOR`)
+   - selects mode (`STANDARD` / `CLONE`)
    - selects coding provider (`GPT` / `CLAUDE`)
    - loads recent project history from DB
    - optionally runs vision analysis on image references
@@ -121,10 +121,6 @@ Optional model/runtime tuning:
 - `OPENAI_VISION_CLONE_MODEL`
 - `OPENAI_VISION_REPAIR_MODEL`
 - `CODE_AGENT_RUN_TIMEOUT_MS`
-- `TAILOR_NETWORK_MAX_ITER`
-- `TAILOR_HISTORY_LIMIT`
-- `TAILOR_HISTORY_CONTEXT_CHARS`
-- `MAX_TAILOR_JSON_INPUT_CHARS`
 
 ## Local Setup
 1. Install dependencies:
@@ -156,7 +152,7 @@ npx inngest-cli@latest dev -u http://localhost:3000/api/inngest
 1. Sign in.
 2. Create a new project from home.
 3. Pick:
-   - mode: `Standard`, `Clone`, or `Tailor`
+   - mode: `Standard` or `Clone`
    - coding model: `GPT` or `Claude`
 4. Attach references as needed:
    - image(s)
@@ -166,13 +162,6 @@ npx inngest-cli@latest dev -u http://localhost:3000/api/inngest
 6. In project workspace:
    - left pane: chat + rerun
    - right pane: `Demo` preview and `Code` explorer
-
-### Tailor Mode Input Contract
-Tailor mode is strict. It expects:
-- structured JSON config
-- visual reference (image or Figma)
-
-If either is missing/invalid, the run returns a deterministic error message instead of generating placeholder code.
 
 ## Useful Commands
 - `npm run dev`: start app in dev mode
@@ -187,6 +176,5 @@ If either is missing/invalid, the run returns a deterministic error message inst
   - restart app + Inngest dev server
 - Claude selected but fails:
   - ensure `ANTHROPIC_API_KEY` is present for the Inngest runtime
-- Long or stuck Tailor runs:
-  - reduce input size or tune timeout/iteration env vars
   - restart both dev servers after env changes
+

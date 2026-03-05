@@ -1,9 +1,9 @@
-import { inngest } from "./client";
+﻿import { inngest } from "./client";
 import { anthropic, createAgent, createNetwork, createState, createTool, type Message, openai, type Tool } from '@inngest/agent-kit';
 import { Sandbox } from "@e2b/code-interpreter";
 import { getSandbox, lastAssistantTextMessageContent } from "./utils";
 import { z } from "zod";
-import { CLONE_PROMPT, FRAGMENT_TITLE_PROMPT, PROMPT, RESPONSE_PROMPT, TAILOR_PROMPT } from "@/prompt";
+import { CLONE_PROMPT, FRAGMENT_TITLE_PROMPT, PROMPT, RESPONSE_PROMPT } from "@/prompt";
 import { prisma } from "@/lib/db";
 import { SANDBOX_TIMEOUT } from "./types";
 import {
@@ -25,11 +25,7 @@ const ANTHROPIC_CODE_MODEL = process.env.ANTHROPIC_CODE_MODEL ?? "claude-sonnet-
 const ANTHROPIC_CODE_MAX_TOKENS = Number(process.env.ANTHROPIC_CODE_MAX_TOKENS ?? "6400");
 const CODE_AGENT_RUN_TIMEOUT_MS = Number(process.env.CODE_AGENT_RUN_TIMEOUT_MS ?? "420000");
 const DEFAULT_NETWORK_MAX_ITER = 15;
-const TAILOR_NETWORK_MAX_ITER = Number(process.env.TAILOR_NETWORK_MAX_ITER ?? "8");
 const DEFAULT_HISTORY_LIMIT = 7;
-const TAILOR_HISTORY_LIMIT = Number(process.env.TAILOR_HISTORY_LIMIT ?? "3");
-const TAILOR_HISTORY_CONTEXT_CHARS = Number(process.env.TAILOR_HISTORY_CONTEXT_CHARS ?? "8000");
-const MAX_TAILOR_JSON_INPUT_CHARS = Number(process.env.MAX_TAILOR_JSON_INPUT_CHARS ?? "160000");
 
 type AttachmentContextItem = {
   type: "IMAGE" | "FIGMA" | "PDF" | "TEXT";
@@ -39,9 +35,6 @@ type AttachmentContextItem = {
 };
 
 const MAX_TEXT_ATTACHMENT_CHARS = 12000;
-const MAX_TAILOR_JSON_SCAN_CHARS = 1_000_000;
-const JSON_CODE_BLOCK_REGEX = /```(?:json)?\s*([\s\S]*?)```/gi;
-const JSON_CONFIG_BLOCK_REGEX = /<JSON_CONFIG>\s*([\s\S]*?)\s*<\/JSON_CONFIG>/gi;
 
 const parseDataUrl = (value: string) => {
   const match = /^data:([^;,]+)?(?:;charset=[^;,]+)?(;base64)?,([\s\S]*)$/i.exec(value);
@@ -87,109 +80,6 @@ const extractTextFromAttachment = (
   } catch {
     return "";
   }
-};
-
-const isParsableJsonObject = (input: string) => {
-  const candidate = input.trim();
-  if (!candidate) {
-    return false;
-  }
-
-  try {
-    const parsed = JSON.parse(candidate) as unknown;
-    return typeof parsed === "object" && parsed !== null;
-  } catch {
-    return false;
-  }
-};
-
-const extractJsonCandidates = (input: string) => {
-  const trimmed = input.trim();
-  const candidates = new Set<string>();
-
-  if (!trimmed) {
-    return [];
-  }
-
-  candidates.add(trimmed);
-
-  for (const match of input.matchAll(JSON_CODE_BLOCK_REGEX)) {
-    if (match[1]) {
-      candidates.add(match[1].trim());
-    }
-  }
-
-  for (const match of input.matchAll(JSON_CONFIG_BLOCK_REGEX)) {
-    if (match[1]) {
-      candidates.add(match[1].trim());
-    }
-  }
-
-  const firstBrace = input.indexOf("{");
-  const lastBrace = input.lastIndexOf("}");
-  if (firstBrace >= 0 && lastBrace > firstBrace) {
-    candidates.add(input.slice(firstBrace, lastBrace + 1).trim());
-  }
-
-  return Array.from(candidates).filter(Boolean);
-};
-
-const extractTailorJsonConfig = (value: string, attachments: AttachmentContextItem[]) => {
-  const candidateSources: string[] = [value];
-
-  for (const attachment of attachments) {
-    if (attachment.type !== "TEXT") {
-      continue;
-    }
-
-    const text = extractTextFromAttachment(attachment, {
-      maxChars: MAX_TAILOR_JSON_SCAN_CHARS,
-    });
-    if (text) {
-      candidateSources.push(text);
-    }
-  }
-
-  for (const source of candidateSources) {
-    const candidates = extractJsonCandidates(source);
-    for (const candidate of candidates) {
-      if (!isParsableJsonObject(candidate)) {
-        continue;
-      }
-
-      try {
-        const parsed = JSON.parse(candidate) as unknown;
-        const json = JSON.stringify(parsed);
-        if (!json) {
-          continue;
-        }
-
-        return json.slice(0, MAX_TAILOR_JSON_INPUT_CHARS);
-      } catch {
-        continue;
-      }
-    }
-  }
-
-  return null;
-};
-
-const getTailorVisualReferenceBlock = (attachments: AttachmentContextItem[]) => {
-  const lines: string[] = [];
-
-  for (const [index, attachment] of attachments.entries()) {
-    if (attachment.type === "FIGMA") {
-      lines.push(`${index + 1}. FIGMA: ${attachment.url}`);
-      continue;
-    }
-
-    if (attachment.type === "IMAGE") {
-      const name = attachment.name ? ` (${attachment.name})` : "";
-      lines.push(`${index + 1}. IMAGE${name}: attached screenshot reference`);
-    }
-  }
-
-  return lines.join("\n").trim();
 };
 
 const hasSufficientVisionDetail = (analysis: VisionAnalysis | null) => {
@@ -278,8 +168,7 @@ export const codeAgentFunction = inngest.createFunction(
     const requestedMode: AgentMode | undefined = (() => {
       if (
         event.data.mode === "STANDARD" ||
-        event.data.mode === "CLONE" ||
-        event.data.mode === "TAILOR"
+        event.data.mode === "CLONE"
       ) {
         return event.data.mode;
       }
@@ -312,15 +201,12 @@ export const codeAgentFunction = inngest.createFunction(
         orderBy: {
           createdAt: "desc",
         },
-        take: selectedMode === "TAILOR" ? TAILOR_HISTORY_LIMIT : DEFAULT_HISTORY_LIMIT,
+        take: DEFAULT_HISTORY_LIMIT,
       });
 
       for (const message of messages) {
         const formattedContent = formatMessageWithAttachments(message.content, message.attachments);
-        const boundedContent =
-          selectedMode === "TAILOR"
-            ? formattedContent.slice(0, TAILOR_HISTORY_CONTEXT_CHARS)
-            : formattedContent;
+        const boundedContent = formattedContent;
 
         formattedMessages.push({
           type: "text",
@@ -341,52 +227,6 @@ export const codeAgentFunction = inngest.createFunction(
         messages: previousMessages,
       },
     );
-    const tailorJsonConfig =
-      selectedMode === "TAILOR"
-        ? extractTailorJsonConfig(
-            event.data.value ?? "",
-            attachments as AttachmentContextItem[],
-          )
-        : null;
-    const tailorVisualReferenceBlock =
-      selectedMode === "TAILOR"
-        ? getTailorVisualReferenceBlock(attachments as AttachmentContextItem[])
-        : "";
-
-    if (selectedMode === "TAILOR") {
-      const hasVisualReference = attachments.some((attachment) => {
-        return attachment.type === "FIGMA" || attachment.type === "IMAGE";
-      });
-      const hasJsonConfig = Boolean(tailorJsonConfig);
-
-      if (!hasVisualReference || !hasJsonConfig) {
-        const missing: string[] = [];
-        if (!hasJsonConfig) {
-          missing.push("parseable JSON_CONFIG");
-        }
-        if (!hasVisualReference) {
-          missing.push("visual reference (Figma URL or image)");
-        }
-
-        await step.run("save-tailor-input-error", async () => {
-          return await prisma.message.create({
-            data: {
-              projectId: event.data.projectId,
-              content: `Tailor mode requires both structured JSON config and a visual reference. Missing: ${missing.join(", ")}.`,
-              role: "ASSISTANT",
-              type: "ERROR",
-            },
-          });
-        });
-
-        return {
-          url: "",
-          title: "Fragment",
-          files: {},
-          summary: "",
-        };
-      }
-    }
 
     const selectedCodingProvider: CodingProvider =
       event.data.codingProvider === "CLAUDE" || event.data.codingProvider === "GPT"
@@ -431,12 +271,7 @@ export const codeAgentFunction = inngest.createFunction(
             },
           });
 
-    const selectedPrompt =
-      selectedMode === "TAILOR"
-        ? TAILOR_PROMPT
-        : selectedMode === "CLONE"
-          ? `${CLONE_PROMPT}\n\n${PROMPT}`
-          : PROMPT;
+    const selectedPrompt = selectedMode === "CLONE" ? `${CLONE_PROMPT}\n\n${PROMPT}` : PROMPT;
 
     const codeAgent = createAgent<AgentState>({
     name: 'code-agent',
@@ -550,7 +385,7 @@ export const codeAgentFunction = inngest.createFunction(
     const network = createNetwork<AgentState>({
       name: "coding-agent-network",
       agents: [codeAgent],
-      maxIter: selectedMode === "TAILOR" ? TAILOR_NETWORK_MAX_ITER : DEFAULT_NETWORK_MAX_ITER,
+      maxIter: DEFAULT_NETWORK_MAX_ITER,
       defaultState: state,
       router: async ({ network }) => {
         const summary = network.state.data.summary;
@@ -563,23 +398,7 @@ export const codeAgentFunction = inngest.createFunction(
       },
     });
 
-    const messageInput =
-      selectedMode === "TAILOR"
-        ? [
-            `<JSON_CONFIG>`,
-            tailorJsonConfig ?? "",
-            `</JSON_CONFIG>`,
-            "",
-            `<FIGMA_SCREENSHOT>`,
-            tailorVisualReferenceBlock,
-            `</FIGMA_SCREENSHOT>`,
-            "",
-            `User request: ${event.data.value ?? ""}`,
-          ]
-            .filter(Boolean)
-            .join("\n")
-            .trim()
-        : formatMessageWithAttachments(
+    const messageInput = formatMessageWithAttachments(
             event.data.value,
             event.data.attachments ?? [],
           );
@@ -656,12 +475,10 @@ export const codeAgentFunction = inngest.createFunction(
     } catch (error) {
       await step.run("save-network-timeout-error", async () => {
         const reason = error instanceof Error ? error.message : "Unknown runtime failure.";
-        const modeLine = selectedMode === "TAILOR" ? "Tailor mode is strict and may need smaller JSON batches." : "";
-
         return await prisma.message.create({
           data: {
             projectId: event.data.projectId,
-            content: `The coding run failed before completion. ${reason}${modeLine ? ` ${modeLine}` : ""}`,
+            content: `The coding run failed before completion. ${reason}`,
             role: "ASSISTANT",
             type: "ERROR",
           },
@@ -769,3 +586,5 @@ export const codeAgentFunction = inngest.createFunction(
     };
   },
 );
+
+
